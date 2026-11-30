@@ -1,0 +1,16 @@
+新电脑联网迁移步骤（推荐）
+
+1) 在旧电脑把整个项目文件夹打包拷走
+2) 在新电脑解压到任意目录（例如 D:\临时\自动脚本\飞书聊天记录）
+3) 确保已安装 Python 3.13 x64
+4) 双击 install_new_pc.bat
+5) 双击 启动.bat
+
+必要组件：
+- Python 3.13 x64
+- FFmpeg（必须，需加入 PATH）
+- Microsoft Visual C++ 2015-2022 Runtime（建议）
+
+说明：
+- main.py 中审片目录默认是 D:\临时\审片
+- 如果新电脑目录不同，请修改 main.py 中 AUDIT_BASE 这一行

@@ -1,0 +1,2333 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>审片监控面板</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; font-size: 14px; color: #1f2328; background: #f9f7f3; padding: 20px; }
+    h1 { font-size: 16px; font-weight: 700; color: #0f766e; margin-bottom: 14px; }
+    .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #e2ddd4; flex-wrap: wrap; }
+    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; flex-shrink: 0; animation: pulse 1.2s ease-in-out infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+    .refresh-label { font-size: 12px; color: #6b7280; flex: 1; }
+    .tabs { display: flex; gap: 4px; margin-bottom: 14px; }
+    .tab { padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; color: #6b7280; background: transparent; border: 1px solid transparent; transition: all .15s; }
+    .tab:hover { background: #e5e7eb; }
+    .tab.active { background: #fff; border-color: #e2ddd4; color: #1f2328; }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+    .path-bar { display: flex; gap: 6px; margin-bottom: 12px; }
+    .path-bar input { flex: 1; border: 1px solid #d1d5db; border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; min-width: 0; background: #fff; }
+    .path-bar input:focus { border-color: #0f766e; }
+    .run-btn { padding: 7px 16px; border: none; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; color: #fff; transition: opacity .15s; white-space: nowrap; }
+    .run-btn:disabled { opacity: .45; cursor: default; }
+    .run-btn:not(:disabled):hover { opacity: .85; }
+    .run-btn.orange { background: #ea580c; }
+    .run-btn.indigo { background: #4f46e5; }
+    .run-btn.purple { background: #7c3aed; }
+    .summary { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
+    .badge { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; }
+    .badge.pending  { background: #e0f2fe; color: #0369a1; }
+    .badge.running  { background: #fef3c7; color: #92400e; }
+    .badge.done     { background: #dcfce7; color: #166534; }
+    .badge.failed   { background: #fee2e2; color: #b91c1c; }
+    .badge.warn     { background: #fff7ed; color: #c2410c; }
+    .badge.ok       { background: #dcfce7; color: #166534; }
+    .sect-title { font-size: 11px; font-weight: 700; color: #9ca3af; letter-spacing: .06em; text-transform: uppercase; margin: 14px 0 6px; }
+    .job-card { background: #fff; border: 1px solid #e2ddd4; border-radius: 10px; padding: 11px 14px; margin-bottom: 8px; }
+    .job-header { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+    .job-name { font-size: 13px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .job-elapsed { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+    .progress-wrap { background: #e5e7eb; border-radius: 99px; height: 5px; overflow: hidden; margin: 5px 0; }
+    .progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #7c3aed, #a78bfa); transition: width .4s ease; }
+    .progress-fill.done   { background: linear-gradient(90deg, #16a34a, #4ade80); }
+    .progress-fill.failed { background: #ef4444; }
+    .job-step { font-size: 12px; color: #6b7280; word-break: break-all; line-height: 1.5; }
+    .job-step.ok  { color: #166534; }
+    .job-step.err { color: #b91c1c; }
+    .check-row { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; line-height: 1.5; padding: 5px 0; border-bottom: 1px solid #f3f4f6; word-break: break-all; }
+    .check-row:last-child { border-bottom: none; }
+    .ck-name { flex-shrink: 0; color: #374151; font-weight: 500; }
+    .ck-status { flex-shrink: 0; }
+    .ck-status.ok  { color: #166534; }
+    .ck-status.err { color: #b91c1c; }
+    .ck-problems { color: #6b7280; font-size: 11px; }
+    .result-box { background: #fff; border: 1px solid #e2ddd4; border-radius: 10px; padding: 10px 14px; max-height: 480px; overflow-y: auto; }
+    .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid #d1d5db; border-top-color: #7c3aed; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-right: 4px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .empty { text-align: center; color: #9ca3af; padding: 48px 0; font-size: 13px; }
+    .msg { font-size: 12px; padding: 6px 0; }
+    .msg.err  { color: #b91c1c; }
+    .msg.info { color: #0369a1; }
+    a.link-btn { display: inline-block; padding: 6px 14px; background: #0f766e; color: #fff; text-decoration: none; border-radius: 7px; font-size: 13px; font-weight: 600; }
+    a.link-btn:hover { opacity: .85; }
+    a.link-btn.ghost { background: transparent; color: #0f766e; border: 1px solid #0f766e; }
+    .sync-section { margin-bottom: 4px; }
+    .sync-header { font-size: 11px; font-weight: 700; color: #9ca3af; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 8px; display: flex; align-items: center; gap: 6px; }
+    .sync-card { background: #fff; border: 1px solid #e2ddd4; border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+    .badge.running { background: #eff6ff; color: #1d4ed8; }
+    .sync-card-header { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; flex-wrap: wrap; }
+    .sync-card-title { font-size: 13px; font-weight: 600; flex: 1; min-width: 0; }
+    .sync-card-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+    .sync-card-path { font-size: 11px; color: #9ca3af; margin-bottom: 6px; word-break: break-all; }
+    .sync-card-rows { max-height: 240px; overflow-y: auto; }
+    .divider { border: none; border-top: 1px solid #e2ddd4; margin: 16px 0; }
+    .manual-label { font-size: 11px; font-weight: 700; color: #9ca3af; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 8px; }
+
+    /* ── 全局悬浮控制栏 ── */
+    .global-ctrl {
+      position: fixed; bottom: 20px; right: 20px; z-index: 9999;
+      background: #1e1e2e; border-radius: 14px; padding: 10px 18px;
+      display: flex; align-items: center; gap: 14px;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.35);
+      font-size: 13px; color: #cdd6f4;
+      user-select: none;
+    }
+    .global-ctrl .gc-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .global-ctrl .gc-dot.idle { background: #6c7086; }
+    .global-ctrl .gc-dot.running { background: #a6e3a1; animation: pulse 1.2s ease-in-out infinite; }
+    .global-ctrl .gc-dot.stopped { background: #f38ba8; }
+    .global-ctrl .gc-label { font-weight: 600; white-space: nowrap; }
+    .global-ctrl button {
+      padding: 6px 14px; border: none; border-radius: 8px;
+      font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      transition: opacity .15s;
+    }
+    .global-ctrl button:disabled { opacity: .35; cursor: default; }
+    .global-ctrl button:not(:disabled):hover { opacity: .8; }
+    .gc-btn-stop  { background: #ef4444; color: #fff; }
+    .gc-btn-clear { background: #45475a; color: #cdd6f4; }
+    /* 上传区域 */
+    .drop-zone {
+      border: 2px dashed #d1d5db; border-radius: 12px;
+      padding: 32px 20px; text-align: center; cursor: pointer;
+      transition: border-color .2s, background .2s;
+      margin-bottom: 14px;
+    }
+    .drop-zone:hover, .drop-zone.drag-over { border-color: #7c3aed; background: #f5f3ff; }
+    .drop-zone .dz-icon { font-size: 36px; margin-bottom: 8px; }
+    .drop-zone .dz-text { font-size: 13px; color: #6b7280; }
+    .drop-zone .dz-hint { font-size: 11px; color: #9ca3af; margin-top: 4px; }
+    .upload-file-row {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+      background: #f9fafb; border-radius: 6px; margin-bottom: 4px; font-size: 12px;
+    }
+    .upload-file-row .uf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .upload-file-row .uf-size { color: #9ca3af; flex-shrink: 0; }
+    .upload-file-row .uf-status { flex-shrink: 0; font-weight: 600; font-size: 11px; }
+    .upload-file-row .uf-status.ok { color: #166534; }
+    .upload-file-row .uf-status.uploading { color: #7c3aed; }
+    .upload-file-row .uf-status.err { color: #b91c1c; }
+  </style>
+</head>
+<body>
+  <h1>审片监控面板</h1>
+  <div class="toolbar">
+    <span class="live-dot"></span>
+    <span class="refresh-label" id="refreshLabel">连接中...</span>
+    <a class="link-btn ghost" href="/background" target="_blank">⚙ 后台服务</a>
+    <a class="link-btn" href="javascript:void(0)" id="manualRefreshBtn">手动刷新</a>
+  </div>
+
+  <div class="tabs">
+    <div class="tab" data-tab="upload">🌐 远程检测</div>
+    <div class="tab active" data-tab="batch">💻 本地检测</div>
+    <div class="tab" data-tab="subtitle">📝 字幕翻译</div>
+    <div class="tab" data-tab="videocheck">🔍 视频基础检查</div>
+    <div class="tab" data-tab="border">🔲 黑边检测</div>    <div class="tab" data-tab="drama">🎬 短剧拆解</div>    <div class="tab" data-tab="cover">🖼 封面检测</div>    <div class="tab" data-tab="spos">📐 字幕位置</div>    <div class="tab" data-tab="flash">⚡ 闪帧检测</div>    <div class="tab" data-tab="progress">📊 处理进度</div>  </div>
+
+  <div class="tab-panel" id="panel-subtitle">
+    <div class="sync-section">
+      <div class="sync-header"><span class="live-dot" style="background:#7c3aed"></span> 来自表格插件（自动同步）</div>
+      <div class="summary" id="summary"></div>
+      <div id="jobList"></div>
+    </div>
+    <hr class="divider">
+    <div class="manual-label">手动翻译</div>
+    <div class="path-bar">
+      <input id="stPath" type="text" placeholder="输入视频文件夹路径，例如 D:\临时\审片\xx\EP01">
+      <button class="run-btn purple" id="stRunBtn">开始翻译</button>
+    </div>
+    <div id="stManualProgress" style="display:none;margin-top:12px">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <div id="stProgressText" style="font-size:12px;color:#374151;font-weight:600;flex:1"></div>
+      </div>
+      <div style="background:#e5e7eb;border-radius:99px;height:8px;overflow:hidden;margin-bottom:10px">
+        <div id="stProgressBar" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s ease"></div>
+      </div>
+      <div class="result-box" id="stManualResult" style="max-height:400px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <div class="tab-panel" id="panel-videocheck">    <div class="sync-section">
+      <div class="sync-header"><span class="live-dot" style="background:#ea580c"></span> 来自表格插件（自动同步）</div>
+      <div id="vcSyncList"><div class="empty" style="padding:20px 0">暂无插件触发的检查记录</div></div>
+    </div>
+    <hr class="divider">
+    <div class="manual-label">手动检查</div>    <div class="path-bar">
+      <input id="vcPath" type="text" placeholder="输入视频文件夹路径，例如 D:\临时\审片\xx\EP01">
+      <button class="run-btn orange" id="vcRunBtn">开始检查</button>
+    </div>
+    <div class="summary" id="vcSummary"></div>
+    <div id="vcResult"></div>
+  </div>
+
+  <div class="tab-panel" id="panel-border">
+    <div class="sync-section">
+      <div class="sync-header"><span class="live-dot" style="background:#4f46e5"></span> 来自表格插件（自动同步）</div>
+      <div id="bdSyncList"><div class="empty" style="padding:20px 0">暂无插件触发的黑边检测记录</div></div>
+    </div>
+    <hr class="divider">
+    <div class="manual-label">手动检测</div>
+    <div class="path-bar">
+      <input id="bdPath" type="text" placeholder="输入视频文件夹路径，例如 D:\临时\审片\xx\EP01">
+      <button class="run-btn indigo" id="bdRunBtn">开始检测</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:16px;margin-top:6px;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#6b7280;white-space:nowrap">
+        最小黑边厚度
+        <input id="bdMinPx" type="number" value="2" min="1" max="50" title="小于此厚度(px)的黑边不计入结果，越小越严格" style="width:54px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px">
+        <span style="color:#9ca3af">px</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#6b7280;white-space:nowrap">
+        黑色亮度阈值
+        <input id="bdThreshold" type="number" value="16" min="1" max="64" title="亮度低于此值(0-255)视为黑色，越大越宽松" style="width:54px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px">
+      </label>
+      <span style="font-size:11px;color:#9ca3af">逐帧扫描，会较慢，请耐心等待</span>
+    </div>
+    <div id="bdManualProgress" style="display:none;margin-top:12px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+        <div id="bdProgressText" style="font-size:12px;color:#374151;font-weight:600"></div>
+      </div>
+      <div style="background:#e5e7eb;border-radius:99px;height:8px;overflow:hidden;margin-bottom:10px">
+        <div id="bdProgressBar" style="width:0%;height:100%;background:linear-gradient(90deg,#4f46e5,#818cf8);transition:width .4s ease"></div>
+      </div>
+      <div class="result-box" id="bdManualResult" style="max-height:460px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  </div>
+
+  <!-- ===== 短剧拆解面板 ===== -->
+  <div class="tab-panel" id="panel-drama">
+    <div class="manual-label">🎬 短剧拆解报告</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 8px">批量截取每集上下条带，生成可标注 HTML 报告。</div>
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
+      <input id="dramaPath" type="text" placeholder="视频文件夹路径，例如 D:\短剧\第1季"
+             style="flex:1;font-size:12px;padding:5px 8px;border:1px solid #d1d5db;border-radius:4px">
+      <button onclick="dramaBrowse()" style="font-size:12px;padding:5px 10px;border:1px solid #d1d5db;border-radius:4px;cursor:pointer;background:#f9fafb;white-space:nowrap">粘贴路径</button>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;color:#6b7280">
+      <label style="display:flex;align-items:center;gap:4px">
+        截图间隔
+        <input id="dramaInterval" type="number" value="1" min="0.5" max="60" step="0.5"
+               style="width:52px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px"> 秒
+      </label>
+      <label style="display:flex;align-items:center;gap:4px">
+        条带高度
+        <input id="dramaStrip" type="number" value="12" min="5" max="40" step="1"
+               style="width:46px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px"> %（上下各）
+      </label>
+      <label style="display:flex;align-items:center;gap:4px">
+        缩略图宽
+        <input id="dramaTW" type="number" value="320" min="120" max="800" step="40"
+               style="width:56px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px"> px
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button id="dramaRunBtn" onclick="dramaStart()"
+              style="font-size:12px;padding:5px 16px;border:none;border-radius:4px;cursor:pointer;background:#7c3aed;color:#fff;font-weight:600">开始生成</button>
+      <button id="dramaStopBtn" onclick="dramaStop()" disabled
+              style="font-size:12px;padding:5px 12px;border:1px solid #d1d5db;border-radius:4px;cursor:pointer;background:#f9fafb">停止</button>
+      <button id="dramaOpenBtn" onclick="dramaOpenReport()" disabled
+              style="font-size:12px;padding:5px 12px;border:1px solid #7c3aed;border-radius:4px;cursor:pointer;background:#ede9fe;color:#7c3aed">打开报告 ↗</button>
+    </div>
+    <div id="dramaProgress" style="display:none;margin-top:10px">
+      <div style="background:#e5e7eb;border-radius:99px;height:7px;overflow:hidden;margin-bottom:6px">
+        <div id="dramaBar" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s ease"></div>
+      </div>
+      <div id="dramaText" style="font-size:12px;color:#374151"></div>
+    </div>
+  </div>
+
+  <!-- ===== 封面检测面板 ===== -->
+  <div class="tab-panel" id="panel-cover">
+    <div class="manual-label">🖼 封面检测</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 10px">检查封面文件夹中的图片是否符合规格要求（尺寸、比例、文件大小）。</div>
+
+    <div class="path-bar">
+      <input id="cvPath" type="text" placeholder="封面文件夹路径，例如 D:\临时\审片\xx\封面">
+      <button class="run-btn" id="cvRunBtn" style="background:#059669" onclick="coverStart()">开始检查</button>
+    </div>
+
+    <div id="cvProgress" style="display:none;margin-top:12px">
+      <div id="cvStatus" style="font-size:12px;color:#374151;font-weight:600;margin-bottom:4px"></div>
+      <div id="cvResult" style="margin-top:6px"></div>
+    </div>
+  </div>
+
+  <!-- ===== 远程检测面板 ===== -->
+  <div class="tab-panel" id="panel-upload">
+    <div class="manual-label">🌐 远程检测</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 10px">把视频文件夹从电脑拖入或选择上传，上传完成后可选择功能自动检测。</div>
+
+    <!-- 拖拽上传区 -->
+    <div class="drop-zone" id="ulDropZone" onclick="document.getElementById('ulFileInput').click()">
+      <div class="dz-icon">📁</div>
+      <div class="dz-text">点击选择文件夹 或 拖拽文件/文件夹到此处</div>
+      <div class="dz-hint">支持 .mp4 .mov .avi .mkv 等视频格式</div>
+    </div>
+    <input type="file" id="ulFileInput" multiple accept=".mp4,.mov,.avi,.mkv,.flv,.wmv,.m4v" style="display:none"
+           onchange="ulHandleFiles(this.files)">
+
+    <!-- 已选文件列表 -->
+    <div id="ulFileList" style="margin-bottom:12px;max-height:200px;overflow-y:auto"></div>
+
+    <!-- 上传进度 -->
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+      <button id="ulUploadBtn" onclick="ulStartUpload()" disabled
+              style="font-size:13px;padding:7px 20px;border:none;border-radius:6px;cursor:pointer;background:#7c3aed;color:#fff;font-weight:700">上传到服务器</button>
+      <span id="ulProgressText" style="font-size:12px;color:#6b7280"></span>
+    </div>
+
+    <hr class="divider">
+
+    <!-- 检测选项（复用批量检测逻辑） -->
+    <div style="border:1px solid #e2ddd4;border-radius:10px;padding:12px 14px;margin-bottom:14px;background:#fafafa">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;color:#374151">🚀 快捷选择</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button onclick="ulQuickSelect('opening')" style="font-size:12px;padding:5px 12px;border:1px solid #0f766e;border-radius:6px;cursor:pointer;background:#f0fdf4;color:#0f766e;font-weight:500">📦 开头打包检测</button>
+        <button onclick="ulQuickSelect('tail')" style="font-size:12px;padding:5px 12px;border:1px solid #7c3aed;border-radius:6px;cursor:pointer;background:#f5f3ff;color:#7c3aed;font-weight:500">📝 6-10/尾巴检测</button>
+      </div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:10px;color:#374151">⚙ 选择功能</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12px">
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="cover" checked> 🖼 封面检测</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="videocheck" checked> 🔍 视频基础检查</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="border" checked> 🔲 黑边检测</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="subtitle"> 📝 字幕翻译</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="drama"> 🎬 短剧拆解</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="flash"> ⚡ 闪帧检测</label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0"><input type="checkbox" class="ul-func" data-func="spos"> 📐 字幕位置</label>
+      </div>
+    </div>
+
+    <button id="ulDetectBtn" onclick="ulStartDetect()" disabled
+            style="font-size:13px;padding:7px 20px;border:none;border-radius:6px;cursor:pointer;background:#0f766e;color:#fff;font-weight:700;margin-bottom:16px">▶ 开始检测</button>
+
+    <!-- 合并报告 -->
+    <div id="ulCombineBar" style="display:none;margin-bottom:16px;padding:10px 14px;background:#fff;border:1px solid #e2ddd4;border-radius:10px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;font-weight:700;color:#374151">📦 合并报告</span>
+        <span id="ulCombineStatus" style="font-size:12px;color:#6b7280;flex:1">等待检测完成后自动生成…</span>
+        <button id="ulCombineBtn" onclick="ulCombineNow()" style="font-size:12px;padding:5px 14px;border:none;border-radius:6px;cursor:pointer;background:#0891b2;color:#fff;font-weight:600;white-space:nowrap">立即生成</button>
+      </div>
+      <div id="ulCombineLinks" style="margin-top:6px"></div>
+    </div>
+
+    <!-- 检测进度区 -->
+    <div id="ulProgress" style="display:none">
+      <div id="ulBlock-cover" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🖼 封面检测</div><div id="ulCoverStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulCoverResult" style="margin-top:4px"></div></div>
+      <div id="ulBlock-videocheck" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🔍 视频基础检查</div><div id="ulVcStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulVcResult" style="margin-top:4px"></div></div>
+      <div id="ulBlock-border" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🔲 黑边检测</div><div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="ulBdBar"><div id="ulBdBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#4f46e5,#818cf8);transition:width .4s"></div></div><div id="ulBdStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulBdReportLink" style="margin-top:4px"></div></div>
+      <div id="ulBlock-subtitle" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">📝 字幕翻译</div><div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="ulStBar"><div id="ulStBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s"></div></div><div id="ulStStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulStResult" style="margin-top:4px"></div></div>
+      <div id="ulBlock-drama" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🎬 短剧拆解</div><div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="ulDrBar"><div id="ulDrBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s"></div></div><div id="ulDrStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulDrReportLink" style="margin-top:4px"></div></div>
+      <div id="ulBlock-flash" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">⚡ 闪帧检测</div><div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="ulFlBar"><div id="ulFlBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#dc2626,#f87171);transition:width .4s"></div></div><div id="ulFlStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulFlResult" style="margin-top:4px"></div></div>
+      <div id="ulBlock-spos" class="ul-block" style="margin-bottom:10px"><div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">📐 字幕位置</div><div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="ulSpBar"><div id="ulSpBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#0891b2,#22d3ee);transition:width .4s"></div></div><div id="ulSpStatus" style="font-size:12px;color:#9ca3af">等待中...</div><div id="ulSpReportLink" style="margin-top:4px"></div></div>
+    </div>
+  </div>
+
+  <!-- ===== 本地检测面板 ===== -->
+  <div class="tab-panel active" id="panel-batch">
+    <div class="manual-label">💻 本地检测</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 10px">输入包含「封面」和「投放版」两个子文件夹的根目录，勾选需要执行的功能后一键批量运行。</div>
+
+    <!-- 路径输入 -->
+    <div style="display:flex;align-items:center;gap:6px;margin-bottom:12px">
+      <input id="btPath" type="text" placeholder="根目录路径，例如 D:\临时\审片\xx\某剧名"
+             style="flex:1;font-size:12px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px">
+      <button onclick="btPaste()" style="font-size:12px;padding:6px 10px;border:1px solid #d1d5db;border-radius:6px;cursor:pointer;background:#f9fafb;white-space:nowrap">粘贴路径</button>
+    </div>
+    <div style="font-size:11px;color:#9ca3af;margin-top:-6px;margin-bottom:12px">
+      封面路径：<span id="btCoverHint">—</span> &nbsp; 投放版路径：<span id="btDistHint">—</span>
+    </div>
+
+    <!-- 功能选择 -->
+    <div style="border:1px solid #e2ddd4;border-radius:10px;padding:12px 14px;margin-bottom:14px;background:#fafafa">
+      <div style="font-weight:700;font-size:13px;margin-bottom:8px;color:#374151">🚀 快捷选择</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        <button onclick="btQuickSelect('opening')" style="font-size:12px;padding:5px 12px;border:1px solid #0f766e;border-radius:6px;cursor:pointer;background:#f0fdf4;color:#0f766e;font-weight:500">📦 开头打包检测</button>
+        <button onclick="btQuickSelect('tail')" style="font-size:12px;padding:5px 12px;border:1px solid #7c3aed;border-radius:6px;cursor:pointer;background:#f5f3ff;color:#7c3aed;font-weight:500">📝 6-10/尾巴检测</button>
+      </div>
+      <div style="font-weight:700;font-size:13px;margin-bottom:10px;color:#374151">⚙ 选择功能</div>
+      <div id="btCheckList" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12px">
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="cover" checked> 🖼 封面检测
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="videocheck" checked> 🔍 视频基础检查
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="border" checked> 🔲 黑边检测
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="subtitle"> 📝 字幕翻译
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="drama"> 🎬 短剧拆解
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="flash"> ⚡ 闪帧检测
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;padding:4px 0">
+          <input type="checkbox" class="bt-func" data-func="spos"> 📐 字幕位置
+        </label>
+      </div>
+    </div>
+
+    <button id="btRunBtn" onclick="btStart()"
+            style="font-size:13px;padding:7px 20px;border:none;border-radius:6px;cursor:pointer;background:#0f766e;color:#fff;font-weight:700;margin-bottom:16px">▶ 开始批量检测</button>
+
+    <!-- 合并报告 -->
+    <div id="btCombineBar" style="display:none;margin-bottom:16px;padding:10px 14px;background:#fff;border:1px solid #e2ddd4;border-radius:10px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span style="font-size:13px;font-weight:700;color:#374151">📦 合并报告</span>
+        <span id="btCombineStatus" style="font-size:12px;color:#6b7280;flex:1">等待检测完成后自动生成…</span>
+        <button id="btCombineBtn" onclick="btCombineNow()" style="font-size:12px;padding:5px 14px;border:none;border-radius:6px;cursor:pointer;background:#0891b2;color:#fff;font-weight:600;white-space:nowrap">立即生成</button>
+      </div>
+      <div id="btCombineLinks" style="margin-top:6px"></div>
+    </div>
+
+    <!-- 进度区 -->
+    <div id="btProgress" style="display:none">
+      <!-- 封面 -->
+      <div id="btBlock-cover" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🖼 封面检测</div>
+        <div id="btCoverStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btCoverResult" style="margin-top:4px"></div>
+      </div>
+      <!-- 视频基础检查 -->
+      <div id="btBlock-videocheck" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🔍 视频基础检查</div>
+        <div id="btVcStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btVcResult" style="margin-top:4px"></div>
+      </div>
+      <!-- 黑边检测 -->
+      <div id="btBlock-border" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🔲 黑边检测</div>
+        <div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="btBdBar"><div id="btBdBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#4f46e5,#818cf8);transition:width .4s"></div></div>
+        <div id="btBdStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btBdReportLink" style="margin-top:4px"></div>
+      </div>
+      <!-- 字幕翻译 -->
+      <div id="btBlock-subtitle" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">📝 字幕翻译</div>
+        <div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="btStBar"><div id="btStBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s"></div></div>
+        <div id="btStStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btStResult" style="margin-top:4px"></div>
+      </div>
+      <!-- 短剧拆解 -->
+      <div id="btBlock-drama" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">🎬 短剧拆解</div>
+        <div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="btDrBar"><div id="btDrBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .4s"></div></div>
+        <div id="btDrStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btDrReportLink" style="margin-top:4px"></div>
+      </div>
+      <!-- 闪帧检测 -->
+      <div id="btBlock-flash" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">⚡ 闪帧检测</div>
+        <div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="btFlBar"><div id="btFlBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#dc2626,#f87171);transition:width .4s"></div></div>
+        <div id="btFlStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btFlResult" style="margin-top:4px"></div>
+      </div>
+      <!-- 字幕位置 -->
+      <div id="btBlock-spos" class="bt-block" style="margin-bottom:10px">
+        <div style="font-size:12px;font-weight:600;color:#374151;margin-bottom:4px">📐 字幕位置</div>
+        <div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden;margin-bottom:4px;display:none" id="btSpBar"><div id="btSpBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#0891b2,#22d3ee);transition:width .4s"></div></div>
+        <div id="btSpStatus" style="font-size:12px;color:#9ca3af">等待中...</div>
+        <div id="btSpReportLink" style="margin-top:4px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 字幕位置面板 ===== -->
+  <div class="tab-panel" id="panel-spos">
+    <div class="manual-label">📐 字幕位置检测</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 10px">逐集识别单行字幕在画面中的垂直位置，统计各集字幕高度是否一致（偏低/偏高即异常）。</div>
+
+    <div class="path-bar">
+      <input id="spPath" type="text" placeholder="输入视频文件夹路径，例如 D:\临时\审片\xx\EP01">
+      <button class="run-btn" id="spRunBtn" style="background:#0891b2" onclick="sposStart()">开始检测</button>
+    </div>
+
+    <div id="spProgress" style="display:none;margin-top:12px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+        <div id="spProgressText" style="font-size:12px;color:#374151;font-weight:600"></div>
+      </div>
+      <div style="background:#e5e7eb;border-radius:99px;height:8px;overflow:hidden;margin-bottom:10px">
+        <div id="spBarFill" style="width:0%;height:100%;background:linear-gradient(90deg,#0891b2,#22d3ee);transition:width .4s ease"></div>
+      </div>
+      <div id="spStatus" style="font-size:13px;margin-bottom:6px"></div>
+      <div id="spReportLink" style="margin-top:4px"></div>
+    </div>
+  </div>
+
+  <!-- ===== 闪帧检测面板 ===== -->
+  <div class="tab-panel" id="panel-flash">
+    <div class="manual-label">⚡ 闪帧检测</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 10px">检测视频中被遗漏在时间线上的极短镜头（1~N 帧），通常是剪辑失误导致的闪帧。</div>
+
+    <div class="path-bar">
+      <input id="flPath" type="text" placeholder="输入视频文件夹路径，例如 D:\临时\审片\xx\EP01">
+      <button class="run-btn" id="flRunBtn" style="background:#dc2626" onclick="flashStart()">开始检测</button>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:16px;margin-top:8px;flex-wrap:wrap">
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#6b7280;white-space:nowrap">
+        最大闪帧数
+        <input id="flMaxFrames" type="number" value="5" min="1" max="20"
+               title="两个切换点之间帧数 ≤ 此值时认定为闪帧"
+               style="width:50px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px">
+        <span style="color:#9ca3af">帧</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#6b7280;white-space:nowrap">
+        切换灵敏度
+        <input id="flThreshold" type="number" value="30" min="10" max="80"
+               title="相邻帧平均像素差 ≥ 此值时视为镜头切换，越小越灵敏"
+               style="width:50px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px">
+        <span style="color:#9ca3af">（越小越灵敏）</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:#6b7280;white-space:nowrap">
+        截图宽度
+        <input id="flThumbW" type="number" value="320" min="120" max="800" step="40"
+               style="width:56px;padding:2px 5px;border:1px solid #d1d5db;border-radius:4px;font-size:12px">
+        <span style="color:#9ca3af">px</span>
+      </label>
+    </div>
+
+    <div id="flProgress" style="display:none;margin-top:12px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px">
+        <div id="flProgressText" style="font-size:12px;color:#374151;font-weight:600"></div>
+      </div>
+      <div style="background:#e5e7eb;border-radius:99px;height:8px;overflow:hidden;margin-bottom:10px">
+        <div id="flProgressBar" style="width:0%;height:100%;background:linear-gradient(90deg,#dc2626,#f87171);transition:width .4s ease"></div>
+      </div>
+      <div class="result-box" id="flResult" style="max-height:520px;overflow-y:auto"></div>
+    </div>
+  </div>
+
+  <!-- ===== 处理进度面板 ===== -->
+  <div class="tab-panel" id="panel-progress">
+    <div class="manual-label">📊 处理进度</div>
+    <div style="font-size:12px;color:#6b7280;margin:4px 0 12px" id="pgSummary">所有设备同步显示，当前无处理中的项目</div>
+    <div id="pgTaskList"></div>
+  </div>
+
+<script>
+// ===== 短剧拆解 =====
+let _dramaJobId   = null;
+let _dramaTimer   = null;
+let _dramaStopped = false;
+
+function dramaBrowse() {
+  // 从剪贴板读取路径（辅助提示）
+  navigator.clipboard.readText().then(t => {
+    const p = t.trim().replace(/^"|"$/g, '');
+    if (p) document.getElementById('dramaPath').value = p;
+  }).catch(() => {});
+}
+
+async function dramaStart() {
+  const folder = document.getElementById('dramaPath').value.trim().replace(/^"|"$/g, '');
+  if (!folder) { alert('请输入视频文件夹路径'); return; }
+  const interval = parseFloat(document.getElementById('dramaInterval').value) || 1;
+  const strip    = parseInt(document.getElementById('dramaStrip').value) || 12;
+  const tw       = parseInt(document.getElementById('dramaTW').value) || 320;
+
+  _dramaStopped = false;
+  document.getElementById('dramaRunBtn').disabled  = true;
+  document.getElementById('dramaStopBtn').disabled = false;
+  document.getElementById('dramaOpenBtn').disabled = true;
+  document.getElementById('dramaProgress').style.display = 'block';
+  document.getElementById('dramaBar').style.width  = '0%';
+  document.getElementById('dramaText').textContent = '启动中…';
+
+  try {
+    const resp = await fetch('/api/drama/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path: folder, interval_sec: interval, strip_pct: strip, thumb_w: tw})
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+    _dramaJobId = data.job_id;
+    document.getElementById('dramaText').textContent = `已启动，共 ${data.total} 个文件…`;
+    _dramaTimer = setInterval(_dramaPoll, 1500);
+  } catch(e) {
+    document.getElementById('dramaText').textContent = '✗ ' + e.message;
+    document.getElementById('dramaRunBtn').disabled  = false;
+    document.getElementById('dramaStopBtn').disabled = true;
+  }
+}
+
+function dramaStop() {
+  _dramaStopped = true;
+  clearInterval(_dramaTimer);
+  document.getElementById('dramaText').textContent = '已发送停止信号（当前文件处理完毕后停止）';
+  document.getElementById('dramaStopBtn').disabled = true;
+}
+
+async function _dramaPoll() {
+  if (!_dramaJobId) return;
+  try {
+    const resp = await fetch('/api/drama/status/' + _dramaJobId);
+    const s    = await resp.json();
+    const pct  = s.total ? Math.round(s.done / s.total * 100) : 0;
+    document.getElementById('dramaBar').style.width = pct + '%';
+    document.getElementById('dramaText').textContent =
+      (s.running ? `处理中 ${s.done}/${s.total}` : `✓ 完成 ${s.done} 集`) +
+      (s.current_file ? ' — ' + s.current_file : '') +
+      (s.error ? ' ✗ ' + s.error : '');
+    if (!s.running) {
+      clearInterval(_dramaTimer);
+      document.getElementById('dramaRunBtn').disabled  = false;
+      document.getElementById('dramaStopBtn').disabled = true;
+      if (s.report_path && !s.error) {
+        document.getElementById('dramaOpenBtn').disabled = false;
+      }
+      _dramaJobId = null;
+    }
+  } catch { /* 忽略网络波动 */ }
+}
+
+function dramaOpenReport() {
+  // 在浏览器新标签打开报告（由后端 /api/drama/report/{job_id} 提供）
+  // 用最近一个已完成任务的 job_id（存在 _dramaLastDone）
+  if (_dramaLastJobId) window.open('/api/drama/report/' + _dramaLastJobId, '_blank');
+}
+
+// 保存最近完成的 job_id 以便打开报告
+let _dramaLastJobId = null;
+const _origDramaPoll = _dramaPoll;
+// 在 _dramaPoll 里完成后记录 job_id
+async function _dramaPollWrapper() {
+  if (!_dramaJobId) return;
+  const jobId = _dramaJobId;
+  await _origDramaPoll();
+  if (!_dramaJobId) _dramaLastJobId = jobId; // 任务结束时记录
+}
+// 替换 timer 用的函数
+(function() {
+  const _orig = dramaStart;
+  dramaStart = async function() {
+    await _orig();
+    if (_dramaTimer) {
+      clearInterval(_dramaTimer);
+      _dramaTimer = setInterval(_dramaPollWrapper, 1500);
+    }
+  };
+})();
+</script>
+
+<script>
+// ═══ 全局悬浮控制 ═══
+const _ALL_TIMERS = [];  // 注册所有需要被停止的定时器
+
+// 安全 fetch JSON：服务器返回非 JSON（如 500 页面）时给出友好错误
+async function _fetchJson(url, options) {
+  let resp;
+  try {
+    resp = await fetch(url, options);
+  } catch (e) {
+    throw new Error('无法连接服务器，请确认服务已启动');
+  }
+  let text = '';
+  try { text = await resp.text(); } catch {}
+  let data = null;
+  try { data = text ? JSON.parse(text) : {}; }
+  catch {
+    const firstLine = (text || '').trim().split('\n')[0].slice(0, 60);
+    throw new Error('服务器返回错误(' + resp.status + ')：' + (firstLine || '空响应'));
+  }
+  if (!resp.ok || (data && data.ok === false)) {
+    throw new Error(data && data.detail ? data.detail : '请求失败(' + resp.status + ')');
+  }
+  return data;
+}
+
+function _regTimer(t) { _ALL_TIMERS.push(t); return t; }
+async function globalStopAll() {
+  // 清空前端定时器
+  _ALL_TIMERS.forEach(t => { try { clearTimeout(t); } catch {} try { clearInterval(t); } catch {} });
+  _ALL_TIMERS.length = 0;
+  Object.values(_btPollTimers || {}).forEach(t => { try { clearInterval(t); } catch {} });
+  if (typeof _btPollTimers !== 'undefined') _btPollTimers = {};
+  if (typeof _ulPollTimers !== 'undefined') {
+    Object.values(_ulPollTimers).forEach(t => { try { clearInterval(t); } catch {} });
+    _ulPollTimers = {};
+  }
+  if (typeof _ulStIds !== 'undefined') _ulStIds = [];
+  if (typeof _ulDrId !== 'undefined') _ulDrId = null;
+  if (typeof _ulFlId !== 'undefined') _ulFlId = null;
+  if (typeof _ulSpId !== 'undefined') _ulSpId = null;
+  if (typeof _btSpJobId !== 'undefined') _btSpJobId = null;
+  if (typeof _spTimer !== 'undefined') { if (_spTimer) clearInterval(_spTimer); _spTimer = null; }
+  if (typeof _spJobId !== 'undefined') _spJobId = null;
+  // 调用后端停止
+  try { await fetch('/api/tasks/stop-all', {method:'POST'}); } catch {}
+  // 重置按钮
+  document.querySelectorAll('button').forEach(b => {
+    if (b.textContent.includes('检测中') || b.textContent.includes('翻译中') || b.textContent.includes('提交中') || b.textContent.includes('拆解中') || b.textContent.includes('启动中') || b.textContent.includes('检查中') || b.textContent.includes('上传中')) {
+      b.disabled = false;
+      if (b.id === 'btRunBtn') b.textContent = '▶ 开始批量检测';
+      else if (b.id === 'ulUploadBtn') b.textContent = '上传到服务器';
+      else if (b.id === 'ulDetectBtn') b.textContent = '▶ 开始检测';
+      else if (b.id === 'bdRunBtn') b.textContent = '开始检测';
+      else if (b.id === 'vcRunBtn') b.textContent = '开始检查';
+      else if (b.id === 'stRunBtn') b.textContent = '开始翻译';
+      else if (b.id === 'flRunBtn') b.textContent = '开始检测';
+      else if (b.id === 'cvRunBtn') b.textContent = '开始检查';
+      else if (b.id === 'dramaRunBtn') b.textContent = '开始生成';
+    }
+  });
+  _gcSetState('stopped');
+}
+function _gcSetState(state, info) {
+  const dot   = document.getElementById('gcDot');
+  const label = document.getElementById('gcLabel');
+  const btn   = document.getElementById('gcStopBtn');
+  dot.className   = 'gc-dot ' + state;
+  btn.disabled    = state !== 'running';
+  if (state === 'running') label.textContent = '🔄 ' + (info || '运行中');
+  else if (state === 'stopped') label.textContent = '⏹ 已停止';
+  else label.textContent = '⏳ 空闲';
+}
+// 每 2s 检查活跃任务 + 更新悬浮栏项目名
+setInterval(async () => {
+  try {
+    const resp = await fetch('/api/tasks/active');
+    const data = await resp.json();
+    const tasks = data.tasks || [];
+    const active = tasks.filter(t => t.status === 'running');
+    const projects = data.active_projects || [];
+    if (active.length > 0) {
+      _gcSetState('running', projects.slice(0, 2).join(', ') + (projects.length > 2 ? ' +' + (projects.length-2) : ''));
+    } else {
+      _gcSetState('idle');
+    }
+  } catch {
+    const btRunning = Object.values(_btPollTimers || {}).length > 0;
+    const otherRunning = (typeof _dramaTimer !== 'undefined' && _dramaTimer) || (typeof _flTimer !== 'undefined' && _flTimer);
+    _gcSetState(btRunning || otherRunning ? 'running' : 'idle');
+  }
+}, 2000);
+
+  document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    tab.classList.add('active');
+    document.getElementById('panel-' + tab.dataset.tab).classList.add('active');
+    if (tab.dataset.tab === 'subtitle') refreshSubtitle();
+    if (tab.dataset.tab === 'progress') refreshProgress();
+  });
+});
+document.getElementById('manualRefreshBtn').addEventListener('click', () => {
+  const activeTab = document.querySelector('.tab.active')?.dataset.tab;
+  if (activeTab === 'subtitle') refreshSubtitle();
+});
+
+const ORDER  = ['running', 'pending', 'failed', 'done'];
+const LABELS = { running: '转录中', pending: '排队中', done: '完成', failed: '失败' };
+
+function fmtElapsed(sec) {
+  if (sec < 60) return sec + 's';
+  if (sec < 3600) return Math.floor(sec/60) + 'm ' + Math.round(sec%60) + 's';
+  return Math.floor(sec/3600) + 'h ' + Math.floor((sec%3600)/60) + 'm';
+}
+
+function renderSummary(jobs) {
+  const counts = {};
+  for (const j of jobs) counts[j.status] = (counts[j.status] || 0) + 1;
+  const el = document.getElementById('summary');
+  el.innerHTML = ORDER.filter(s => counts[s])
+    .map(s => '<span class="badge ' + s + '">' + (LABELS[s]||s) + ' &nbsp;' + counts[s] + '</span>')
+    .join('') || '<span style="font-size:12px;color:#9ca3af">暂无任务</span>';
+}
+
+function renderJobs(jobs) {
+  const el = document.getElementById('jobList');
+  if (!jobs.length) { el.innerHTML = '<div class="empty">暂无字幕任务记录</div>'; return; }
+  const grouped = {};
+  for (const j of jobs) (grouped[j.status] = grouped[j.status] || []).push(j);
+  let html = '';
+  for (const s of ORDER) {
+    const list = grouped[s]; if (!list?.length) continue;
+    html += '<div class="sect-title">' + (LABELS[s]||s) + '（' + list.length + '）</div>';
+    for (const j of list) {
+      const isOk=j.status==='done', isErr=j.status==='failed', isRun=j.status==='running'||j.status==='pending';
+      html += '<div class="job-card">' +
+        '<div class="job-header">' +
+          '<span class="badge ' + s + '">' + (LABELS[s]||s) + '</span>' +
+          '<span class="job-name" title="' + j.file_path + '">' + j.file_name + '</span>' +
+          '<span class="job-elapsed">' + fmtElapsed(j.elapsed) + '</span>' +
+        '</div>' +
+        '<div class="progress-wrap"><div class="progress-fill ' + (isOk?'done':isErr?'failed':'') + '" style="width:' + j.progress + '%"></div></div>' +
+        '<div class="job-step ' + (isOk?'ok':isErr?'err':'') + '">' + (isRun?'<span class="spin"></span>':'') + (j.step||'') + (isErr&&j.error?'：'+j.error:'') + '</div>' +
+        '</div>';
+    }
+  }
+  el.innerHTML = html;
+}
+
+async function refreshSubtitle() {
+  try {
+    const resp = await fetch('/api/subtitle/jobs');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const data = await resp.json();
+    renderSummary(data.jobs || []);
+    renderJobs(data.jobs || []);
+    document.getElementById('refreshLabel').textContent = '实时刷新 · 共 ' + data.total + ' 条 · ' + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById('refreshLabel').textContent = '刷新失败：' + e.message;
+  }
+}
+let subtitleRefreshTimer = null;
+function scheduleSubtitleRefresh() {
+  subtitleRefreshTimer = setTimeout(async () => {
+    await refreshSubtitle();
+    scheduleSubtitleRefresh();
+  }, 3000);
+}
+refreshSubtitle();
+scheduleSubtitleRefresh();
+
+async function refreshProgress() {
+  const tasksEl = document.getElementById('pgTaskList');
+  const summaryEl = document.getElementById('pgSummary');
+  try {
+    const resp = await fetch('/api/tasks/active');
+    const data = await resp.json();
+    const tasks = data.tasks || [];
+    const running = tasks.filter(t => t.status === 'running');
+    const others  = tasks.filter(t => t.status !== 'running');
+
+    if (!tasks.length) {
+      tasksEl.innerHTML = '<div class="empty">暂无任务记录</div>';
+      summaryEl.textContent = '所有设备同步显示，当前无处理中的项目';
+      return;
+    }
+    summaryEl.textContent = running.length
+      ? '正在处理 ' + running.length + ' 个项目：' + [...new Set(running.map(t => t.project))].join('、')
+      : '最近任务记录（当前无处理中项目）';
+
+    let html = '';
+    const TYPE_ICONS = {border:'🔲', subtitle:'📝', drama:'🎬', flash:'⚡', videocheck:'🔍', cover:'🖼', spos:'📐'};
+
+    for (const t of [...running, ...others]) {
+      const icon = TYPE_ICONS[t.type] || '📌';
+      const pct = t.progress || 0;
+      const barCls = t.status === 'failed' ? 'failed' : (t.status === 'done' ? 'done' : '');
+      const statusBadge = t.status === 'running' ? 'running' : (t.status === 'done' ? 'done' : (t.status === 'failed' ? 'failed' : 'pending'));
+      html += '<div class="sync-card" style="margin-bottom:6px">' +
+        '<div class="sync-card-header">' +
+          '<span class="badge ' + statusBadge + '">' + icon + ' ' + t.step + '</span>' +
+          '<span class="sync-card-title">' + (t.project || '未知') + '</span>' +
+          '<span class="sync-card-time">' + (t.elapsed ? Math.floor(t.elapsed) + 's' : '') + '</span>' +
+        '</div>' +
+        '<div class="progress-wrap"><div class="progress-fill ' + barCls + '" style="width:' + pct + '%"></div></div>' +
+        '<div style="font-size:11px;color:#6b7280;margin-top:4px">' +
+          (t.current_file ? t.current_file + ' &nbsp;' : '') +
+          (t.done != null ? t.done + '/' + t.total : '') +
+          (t.error ? ' <span style="color:#b91c1c">' + t.error + '</span>' : '') +
+        '</div>' +
+        '</div>';
+    }
+    tasksEl.innerHTML = html;
+  } catch { /* ignore */ }
+}
+
+// 自动刷新
+let _progressTimer = null;
+setInterval(() => {
+  const activeTab = document.querySelector('.tab.active');
+  if (activeTab && activeTab.dataset.tab === 'progress') refreshProgress();
+}, 3000);
+
+function fmtTime(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+}
+
+function renderCheckResults(items) {
+  const el = document.getElementById('vcSyncList');
+  if (!items.length) { el.innerHTML = '<div class="empty" style="padding:20px 0">暂无插件触发的检查记录</div>'; return; }
+  // 保存当前各卡片滚动区位置
+  const savedScrolls = {};
+  el.querySelectorAll('.sync-card-rows[data-key]').forEach(r => { savedScrolls[r.dataset.key] = r.scrollTop; });
+  let html = '';
+  for (const item of items) {
+    const errCount = (item.problems||[]).length;
+    const cls = item.running ? 'running' : (errCount === 0 ? 'ok' : 'warn');
+    const label = item.running ? '<span class="spin"></span> 检查中…' : (errCount === 0 ? '✓ 全部通过' : '⚠ '+errCount+' 个问题');
+    const key = (item.task_name||'') + '/' + (item.vendor||'');
+    html += '<div class="sync-card">' +
+      '<div class="sync-card-header">' +
+        '<span class="badge ' + cls + '">' + label + '</span>' +
+        '<span class="sync-card-title">' + item.task_name + ' / ' + item.vendor + '</span>' +
+        '<span class="sync-card-time">' + fmtTime(item.updated_at) + '</span>' +
+      '</div>' +
+      '<div class="sync-card-path">' + item.path + '</div>' +
+      '<div class="sync-card-rows" data-key="' + key + '">';
+    for (const v of (item.video_data||[])) {
+      const isOk = !v.problems || v.problems.length === 0;
+      html += '<div class="check-row"><span class="ck-name">' + v.name + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + v.status + '</span>' + (v.problems?.length?'<span class="ck-problems">' + v.problems.join('；') + '</span>':'') + '</div>';
+    }
+    const fp = (item.problems||[]).filter(p => !(item.video_data||[]).some(v => p.startsWith(v.name + ':')));
+    if (fp.length) {
+      html += '<div class="check-row" style="background:#fff7ed;border-left:3px solid #f97316;padding-left:10px"><span class="ck-name" style="color:#c2410c">⚠ 序列问题</span><span class="ck-problems" style="color:#c2410c">' + fp.join('；') + '</span></div>';
+    }
+    html += '</div></div>';
+  }
+  el.innerHTML = html;
+  // 恢复滚动位置
+  el.querySelectorAll('.sync-card-rows[data-key]').forEach(r => {
+    if (savedScrolls[r.dataset.key] != null) r.scrollTop = savedScrolls[r.dataset.key];
+  });
+}
+
+async function refreshCheckResults() {
+  try {
+    const resp = await fetch('/api/video/check-results');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderCheckResults(data.items || []);
+  } catch (e) {}
+}
+let checkRefreshTimer = null;
+function scheduleCheckRefresh() {
+  checkRefreshTimer = setTimeout(async () => {
+    await refreshCheckResults();
+    scheduleCheckRefresh();
+  }, 5000);
+}
+refreshCheckResults();
+scheduleCheckRefresh();
+
+function fmtTC(s) {
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+  return h > 0 ? h + ':' + String(m).padStart(2,'0') + ':' + String(sec).padStart(2,'0')
+               : m + ':' + String(sec).padStart(2,'0');
+}
+
+function renderEpisodeRows(results) {
+  if (!results.length) return '';
+  const EDGE = {top:'上', bottom:'下', left:'左', right:'右'};
+  let html = '';
+  for (const v of results) {
+    if (v.error) {
+      html += '<div class="check-row"><span class="ck-name">' + v.name + '</span><span class="ck-status err">✗ 错误</span><span class="ck-problems">' + v.error + '</span></div>';
+    } else {
+      const segs = v.segments || [];
+      const res = v.resolution ? v.resolution[0] + '×' + v.resolution[1] : '';
+      html += '<div class="check-row">' +
+        '<span class="ck-name">' + v.name + '</span>' +
+        '<span class="ck-status ' + (v.ok ? 'ok' : 'err') + '">' + (v.ok ? '✓ 无黑边' : '✗ ' + segs.length + '段黑边') + '</span>' +
+        (res ? '<span class="ck-problems" style="color:#9ca3af">' + res + '</span>' : '') +
+        '</div>';
+      for (const seg of segs) {
+        const dur = seg.duration >= 60
+          ? Math.floor(seg.duration/60) + 'm' + Math.round(seg.duration%60) + 's'
+          : seg.duration.toFixed(1) + 's';
+        html += '<div style="display:flex;gap:8px;align-items:center;padding:4px 4px 4px 20px;background:#faf5ff;border-left:3px solid #4f46e5;margin:2px 0;border-radius:0 4px 4px 0">' +
+          '<a href="#" onclick="event.preventDefault();const w=window.open(\'\',\'_blank\');w.document.write(\'<body style=margin:0;background:#000><img src=\'+this.querySelector(\'img\').src+\'  style=max-width:100%;max-height:100vh;display:block;margin:auto></body>\')" style="flex-shrink:0;cursor:zoom-in;display:block">' +
+          '<img src="data:image/jpeg;base64,' + seg.screenshot + '" style="width:96px;height:54px;object-fit:cover;border-radius:3px">' +
+          '</a>' +
+          '<div style="font-size:11px;line-height:1.7">' +
+            '<div style="font-weight:600;color:#4f46e5">' + EDGE[seg.edge] + '边 ' + seg.max_px + 'px</div>' +
+            '<div style="color:#6b7280">' + fmtTC(seg.start_time) + ' — ' + fmtTC(seg.end_time) + '</div>' +
+            '<div style="color:#374151">持续 ' + dur + '</div>' +
+          '</div>' +
+        '</div>';
+      }
+    }
+  }
+  return html;
+}
+
+function updateManualPanel(item) {
+  const prog = document.getElementById('bdManualProgress');
+  if (!prog || !item) return;
+  prog.style.display = 'block';
+  const done = item.done || 0, total = item.total || 0;
+  const pct = total > 0 ? Math.round(done / total * 100) : 0;
+  document.getElementById('bdProgressBar').style.width = pct + '%';
+  if (item.running) {
+    document.getElementById('bdProgressText').textContent =
+      '进度: ' + done + '/' + total + ' (' + pct + '%)' +
+      (item.current_file ? '  —  正在检测: ' + item.current_file : '');
+  } else {
+    const btn = document.getElementById('bdRunBtn');
+    btn.disabled = false; btn.textContent = '开始检测';
+    const reportLink = item.report_url
+      ? ' &nbsp;<a class="link-btn" href="' + item.report_url + '" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看完整报告</a>'
+      : '';
+    document.getElementById('bdProgressText').innerHTML =
+      '✓ 完成！共 ' + total + ' 个，' + (item.fail_count || 0) + ' 个有黑边' + reportLink;
+  }
+  // 保留滚动位置，避免回弹
+  const resultEl = document.getElementById('bdManualResult');
+  const savedScroll = resultEl.scrollTop;
+  const rows = renderEpisodeRows(item.results || []);
+  resultEl.innerHTML = rows ? '<div class="result-box">' + rows + '</div>' : '<div class="msg info">暂无结果</div>';
+  resultEl.scrollTop = savedScroll;
+}
+
+function renderBorderResults(items) {
+  const manualItem = items.find(i => i.task_name === '手动检测');
+  if (manualItem) updateManualPanel(manualItem);
+
+  const syncItems = items.filter(i => i.task_name !== '手动检测').slice(0, 1);
+  const el = document.getElementById('bdSyncList');
+  if (!syncItems.length) { el.innerHTML = '<div class="empty" style="padding:20px 0">暂无插件触发的黑边检测记录</div>'; return; }
+  // 保存滚动位置
+  const savedScrolls = {};
+  el.querySelectorAll('.sync-card-rows[data-key]').forEach(r => { savedScrolls[r.dataset.key] = r.scrollTop; });
+  let html = '';
+  for (const item of syncItems) {
+    const done = item.done || 0, total = item.total || 0;
+    const pct = total > 0 ? Math.round(done / total * 100) : 0;
+    const cls = item.running ? 'running' : (item.fail_count === 0 ? 'ok' : 'warn');
+    const key = (item.task_name||'') + '/' + (item.vendor||'');
+    const label = item.running
+      ? '<span class="spin"></span> 检测中 ' + done + '/' + total
+      : (item.fail_count === 0 ? '✓ 全部无黑边' : '⚠ ' + item.fail_count + ' 个有黑边');
+    html += '<div class="sync-card">' +
+      '<div class="sync-card-header">' +
+        '<span class="badge ' + cls + '">' + label + '</span>' +
+        '<span class="sync-card-title">' + item.task_name + ' / ' + item.vendor + '</span>' +
+        '<span class="sync-card-time">' + fmtTime(item.updated_at) + '</span>' +
+      '</div>' +
+      '<div class="sync-card-path">' + item.path + '</div>';
+    if (item.running && total > 0) {
+      html +=
+        '<div style="margin:6px 0 8px">' +
+          '<div style="background:#e5e7eb;border-radius:99px;height:6px;overflow:hidden">' +
+            '<div style="width:' + pct + '%;height:100%;background:linear-gradient(90deg,#4f46e5,#818cf8);transition:width .4s ease"></div>' +
+          '</div>' +
+          '<div style="font-size:11px;color:#6b7280;margin-top:3px">' +
+            (item.current_file ? '正在检测: ' + item.current_file : '准备中...') +
+          '</div>' +
+        '</div>';
+    }
+    if (!item.running && item.report_url) {
+      html += '<div style="margin:6px 0 4px"><a class="link-btn" href="' + item.report_url + '" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看完整报告</a></div>';
+    }
+    html += '</div></div>';
+  }
+  el.innerHTML = html;
+  // 恢复滚动位置
+  el.querySelectorAll('.sync-card-rows[data-key]').forEach(r => {
+    if (savedScrolls[r.dataset.key] != null) r.scrollTop = savedScrolls[r.dataset.key];
+  });
+}
+
+let borderRefreshTimer = null;
+async function refreshBorderResults() {
+  try {
+    const resp = await fetch('/api/video/border-results-light');
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderBorderResults(data.items || []);
+  } catch (e) {}
+  // 完成后再 setTimeout，避免请求重叠
+  borderRefreshTimer = setTimeout(refreshBorderResults, 2000);
+}
+refreshBorderResults();
+
+// ── 手动字幕翻译 ──────────────────────────────────────────────────────────
+let stManualJobIds = [];
+let stPollTimer = null;
+
+function stStopPoll() {
+  if (stPollTimer) { clearTimeout(stPollTimer); stPollTimer = null; }
+}
+
+async function stPollJobs() {
+  if (!stManualJobIds.length) return;
+  try {
+    const r = await fetch('/api/subtitle/poll?jobs=' + stManualJobIds.join(','));
+    const d = await r.json();
+    const list = d.statuses || [];
+    const done   = list.filter(s => s.status === 'done').length;
+    const failed = list.filter(s => s.status === 'failed').length;
+    const lost   = list.filter(s => s.status === 'not_found').length;
+    const total  = list.length;
+    const avg    = total ? Math.round(list.reduce((a, s) => a + (s.progress || 0), 0) / total) : 0;
+
+    document.getElementById('stProgressBar').style.width = avg + '%';
+
+    const bad = failed + lost;
+    if (done + bad >= total && total > 0) {
+      stStopPoll();
+      const btn = document.getElementById('stRunBtn');
+      btn.disabled = false; btn.textContent = '开始翻译';
+      if (bad === 0) {
+        document.getElementById('stProgressText').innerHTML = '✓ 全部翻译完成，共 ' + done + ' 个视频';
+        document.getElementById('stProgressBar').style.background = 'linear-gradient(90deg,#16a34a,#4ade80)';
+      } else {
+        document.getElementById('stProgressText').innerHTML = '⚠ 完成 ' + done + '/' + total + '，异常 ' + bad + ' 个';
+      }
+      let html = '';
+      for (const s of list) {
+        const isOk = s.status === 'done';
+        const isErr = s.status === 'failed' || s.status === 'not_found';
+        html += '<div class="check-row"><span class="ck-name">' + (s.file_name || s.job_id) + '</span>' +
+          '<span class="ck-status ' + (isOk ? 'ok' : isErr ? 'err' : '') + '">' +
+          (isOk ? '完成' : isErr ? (s.error || '失败') : s.status) + '</span></div>';
+      }
+      document.getElementById('stManualResult').innerHTML = html ? '<div class="result-box">' + html + '</div>' : '';
+    } else {
+      const running = list.find(s => s.status === 'running' || s.status === 'pending');
+      const curStep = running?.step || '排队中...';
+      document.getElementById('stProgressText').innerHTML =
+        '<span class="spin"></span>' + curStep + ' (' + (done + failed) + '/' + total + ')';
+      stPollTimer = setTimeout(stPollJobs, 3000);
+    }
+  } catch (e) {
+    document.getElementById('stProgressText').textContent = '轮询出错：' + e.message;
+    stPollTimer = setTimeout(stPollJobs, 5000);
+  }
+}
+
+document.getElementById('stRunBtn').addEventListener('click', async () => {
+  const path = document.getElementById('stPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) return;
+  const enhance = (document.getElementById('stEnhance')?.checked) !== false;
+  stStopPoll();
+  const btn = document.getElementById('stRunBtn');
+  btn.disabled = true; btn.textContent = '提交中...';
+  const prog = document.getElementById('stManualProgress');
+  prog.style.display = 'block';
+  document.getElementById('stProgressBar').style.width = '0%';
+  document.getElementById('stProgressBar').style.background = 'linear-gradient(90deg,#7c3aed,#a78bfa)';
+  document.getElementById('stProgressText').innerHTML = '<span class="spin"></span> 正在提交...';
+  document.getElementById('stManualResult').innerHTML = '';
+  try {
+    const resp = await fetch('/api/subtitle/submit-path?path=' + encodeURIComponent(path) + '&enhance=' + enhance);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '提交失败');
+    if (data.submitted === 0) {
+      document.getElementById('stProgressText').innerHTML = '✓ ' + (data.message || '所有文件均已有字幕，无需翻译');
+      document.getElementById('stProgressBar').style.width = '100%';
+      document.getElementById('stProgressBar').style.background = 'linear-gradient(90deg,#16a34a,#4ade80)';
+      btn.disabled = false; btn.textContent = '开始翻译';
+      return;
+    }
+    stManualJobIds = data.job_ids || [];
+    const skip = data.skipped || 0;
+    document.getElementById('stProgressText').innerHTML =
+      '<span class="spin"></span> 已提交 ' + data.submitted + ' 个' + (skip ? '（跳过 ' + skip + ' 个已有字幕）' : '') + '，翻译中...';
+    btn.textContent = '翻译中...';
+    stPollTimer = setTimeout(stPollJobs, 3000);
+  } catch (e) {
+    document.getElementById('stProgressText').innerHTML = '✗ ' + e.message;
+    btn.disabled = false; btn.textContent = '开始翻译';
+  }
+});
+
+document.getElementById('vcRunBtn').addEventListener('click', async () => {
+  const path = document.getElementById('vcPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) return;
+  const btn = document.getElementById('vcRunBtn');
+  btn.disabled = true; btn.textContent = '检查中...';
+  document.getElementById('vcSummary').innerHTML = '';
+  document.getElementById('vcResult').innerHTML = '<div class="result-box"><div class="msg info"><span class="spin"></span> 正在检查，请稍候...</div></div>';
+  try {
+    const resp = await fetch('/api/video/check-path?path=' + encodeURIComponent(path));
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '检查失败');
+    const total = data.total||0, errCount = (data.problems||[]).length;
+    document.getElementById('vcSummary').innerHTML =
+      '<span class="badge ' + (errCount===0?'ok':'warn') + '">' + (errCount===0?'✓ 全部通过':'⚠ '+errCount+' 个问题') + '</span>' +
+      '<span class="badge pending">共 ' + total + ' 个视频</span>';
+    if (!data.video_data?.length) { document.getElementById('vcResult').innerHTML = '<div class="result-box"><div class="msg info">未找到视频文件</div></div>'; return; }
+    let html = '<div class="result-box">';
+    for (const v of data.video_data) {
+      const isOk = !v.problems || v.problems.length === 0;
+      html += '<div class="check-row"><span class="ck-name">' + v.name + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + v.status + '</span>' + (v.problems?.length?'<span class="ck-problems">' + v.problems.join('；') + '</span>':'') + '</div>';
+    }
+    const folderProblems = (data.problems||[]).filter(p => !data.video_data.some(v => p.startsWith(v.name + ':')));
+    if (folderProblems.length) {
+      html += '<div class="check-row" style="background:#fff7ed;border-left:3px solid #f97316;padding-left:10px"><span class="ck-name" style="color:#c2410c">⚠ 序列问题</span><span class="ck-problems" style="color:#c2410c">' + folderProblems.join('；') + '</span></div>';
+    }
+    document.getElementById('vcResult').innerHTML = html + '</div>';
+  } catch (e) {
+    document.getElementById('vcResult').innerHTML = '<div class="result-box"><div class="msg err">✗ ' + e.message + '</div></div>';
+  } finally { btn.disabled = false; btn.textContent = '开始检查'; }
+});
+
+const EDGE_LABELS = { top: '上', bottom: '下', left: '左', right: '右' };
+
+document.getElementById('bdRunBtn').addEventListener('click', async () => {
+  const path = document.getElementById('bdPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) return;
+  const minPx = parseInt(document.getElementById('bdMinPx').value) || 2;
+  const threshold = parseInt(document.getElementById('bdThreshold').value) || 16;
+  const btn = document.getElementById('bdRunBtn');
+  btn.disabled = true; btn.textContent = '启动中...';
+  const prog = document.getElementById('bdManualProgress');
+  prog.style.display = 'block';
+  document.getElementById('bdProgressText').textContent = '正在准备...';
+  document.getElementById('bdProgressBar').style.width = '0%';
+  document.getElementById('bdManualResult').innerHTML = '<div class="msg info"><span class="spin"></span> 正在启动检测任务...</div>';
+  try {
+    const resp = await fetch('/api/video/border-path', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path, min_px: minPx, threshold})
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+    btn.textContent = '检测中...';
+    document.getElementById('bdProgressText').textContent = '已启动，共 ' + data.total + ' 个文件，等待进度...';
+  } catch (e) {
+    document.getElementById('bdManualResult').innerHTML = '<div class="msg err">✗ ' + e.message + '</div>';
+    btn.disabled = false; btn.textContent = '开始检测';
+  }
+});
+
+// ===== 本地上传 =====
+let _ulSessionId = null;
+let _ulSessionPath = '';
+let _ulFiles     = [];  // {name, file}
+let _ulMode      = 'opening';
+let _ulPollTimers = {};
+// 合并报告跟踪
+let _ulSyncResults = {};
+let _ulBorderJobId = null;
+let _ulPendingAsync = new Set();
+let _ulCombineBusy  = false;
+let _ulCombined     = false;
+let _ulSubStatuses  = [];
+
+function ulQuickSelect(mode) {
+  _ulMode = mode;
+  document.querySelectorAll('.ul-func').forEach(cb => { cb.checked = false; });
+  const presets = {
+    opening: ['cover', 'videocheck', 'border', 'drama', 'flash'],
+    tail:    ['subtitle', 'videocheck', 'border', 'drama', 'flash'],
+  };
+  (presets[mode] || []).forEach(f => {
+    const cb = document.querySelector('.ul-func[data-func="' + f + '"]');
+    if (cb) cb.checked = true;
+  });
+}
+
+function ulHandleFiles(fileList) {
+  _ulFiles = [];
+  const listEl = document.getElementById('ulFileList');
+  const uploadBtn = document.getElementById('ulUploadBtn');
+  uploadBtn.disabled = true; uploadBtn.textContent = '上传到服务器';
+  let html = '';
+  for (const item of fileList) {
+    const f   = item.file || item;      // 兼容 File 或 {name,file,rel}
+    const rel = item.rel || f.name;     // 相对路径（拖拽文件夹时保留目录结构）
+    if (!f.name.match(/\.(mp4|mov|avi|mkv|flv|wmv|m4v|jpg|jpeg|png|webp)$/i)) continue;
+    _ulFiles.push({name: f.name, file: f, rel});
+    const mb = (f.size / 1024 / 1024).toFixed(1);
+    html += '<div class="upload-file-row"><span class="uf-name">' + rel + '</span><span class="uf-size">' + mb + ' MB</span><span class="uf-status" id="ulStat-' + _ulFiles.length + '">等待上传</span></div>';
+  }
+  listEl.innerHTML = html || '<div style="font-size:12px;color:#9ca3af;text-align:center;padding:12px">未识别到支持的文件格式</div>';
+  document.getElementById('ulUploadBtn').disabled = _ulFiles.length === 0;
+  document.getElementById('ulProgressText').textContent = _ulFiles.length ? '已选择 ' + _ulFiles.length + ' 个文件' : '';
+}
+
+// 拖拽支持
+(function() {
+  const zone = document.getElementById('ulDropZone');
+  if (!zone) return;
+  zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('drag-over'); });
+  zone.addEventListener('dragleave', () => zone.classList.remove('drag-over'));
+  zone.addEventListener('drop', e => {
+    e.preventDefault(); zone.classList.remove('drag-over');
+    const items = e.dataTransfer.items;
+    if (!items) return;
+    const files = [];
+    // 支持拖入文件夹（保留相对路径 + readEntries 循环读取避免 100 条上限）
+    async function scan(entry, base) {
+      if (entry.isFile) {
+        return new Promise(resolve => {
+          entry.file(f => {
+            const rel = base ? base + '/' + entry.name : entry.name;
+            files.push({name: f.name, file: f, rel});
+            resolve();
+          }, () => resolve());
+        });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const subBase = base ? base + '/' + entry.name : entry.name;
+        const readAll = async () => {
+          const entries = await new Promise(r => reader.readEntries(r));
+          if (!entries.length) return;
+          for (const e of entries) await scan(e, subBase);
+          await readAll();
+        };
+        return readAll();
+      }
+    }
+    const promises = [];
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i].webkitGetAsEntry ? items[i].webkitGetAsEntry() : null;
+      if (entry) promises.push(scan(entry));
+      else if (items[i].kind === 'file') files.push(items[i].getAsFile());
+    }
+    Promise.all(promises).then(() => ulHandleFiles(files));
+  });
+})();
+
+async function ulStartUpload() {
+  if (!_ulFiles.length) return;
+  const btn = document.getElementById('ulUploadBtn');
+  btn.disabled = true; btn.textContent = '上传中...';
+  document.getElementById('ulProgressText').textContent = '';
+
+  // 创建会话
+  try {
+    const sResp = await fetch('/api/upload/session', {method:'POST'});
+    const sData = await sResp.json();
+    if (!sResp.ok || !sData.ok) throw new Error('创建上传会话失败');
+    _ulSessionId = sData.session_id;
+    _ulSessionPath = sData.path || '';
+  } catch(e) {
+    alert(e.message); btn.disabled = false; btn.textContent = '上传到服务器'; return;
+  }
+
+  // 逐个上传
+  let done = 0, failed = 0;
+  for (let i = 0; i < _ulFiles.length; i++) {
+    const {name, file, rel} = _ulFiles[i];
+    const statEl = document.getElementById('ulStat-' + (i + 1));
+    if (statEl) { statEl.textContent = '上传中...'; statEl.className = 'uf-status uploading'; }
+    try {
+      const form = new FormData();
+      form.append('session_id', _ulSessionId);
+      form.append('rel_path', rel || name);
+      form.append('file', file, name);
+      const resp = await fetch('/api/upload/file', {method:'POST', body: form});
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || '上传失败');
+      done++;
+      if (statEl) { statEl.textContent = '✓ ' + data.size_mb + 'MB'; statEl.className = 'uf-status ok'; }
+    } catch(e) {
+      failed++;
+      if (statEl) { statEl.textContent = '✗ ' + e.message; statEl.className = 'uf-status err'; }
+    }
+    document.getElementById('ulProgressText').textContent = done + '/' + _ulFiles.length + (failed ? '（失败' + failed + '）' : '');
+  }
+
+  btn.textContent = '上传完成';
+  document.getElementById('ulDetectBtn').disabled = done === 0;
+}
+
+async function ulStartDetect() {
+  if (!_ulSessionId) return;
+  const features = Array.from(document.querySelectorAll('.ul-func:checked')).map(cb => cb.dataset.func);
+  if (!features.length) { alert('请至少勾选一项功能'); return; }
+
+  // 清理旧轮询
+  Object.values(_ulPollTimers).forEach(t => clearInterval(t));
+  _ulPollTimers = {};
+  _ulStIds = []; _ulDrId = null; _ulFlId = null; _ulSpId = null;
+  // 重置合并报告跟踪
+  _ulSyncResults = {}; _ulBorderJobId = null; _ulPendingAsync = new Set();
+  _ulCombineBusy = false; _ulCombined = false; _ulSubStatuses = [];
+  document.getElementById('ulCombineBar').style.display = 'block';
+  document.getElementById('ulCombineStatus').innerHTML = '检测进行中，全部完成后将自动生成合并报告…';
+  document.getElementById('ulCombineLinks').innerHTML = '';
+
+  const btn = document.getElementById('ulDetectBtn');
+  btn.disabled = true; btn.textContent = '检测中...';
+  document.getElementById('ulProgress').style.display = 'block';
+
+  // 显示被勾选的区块
+  ['cover','videocheck','border','subtitle','drama','flash','spos'].forEach(f => {
+    const blk = document.getElementById('ulBlock-' + f);
+    if (blk) blk.style.display = features.includes(f) ? '' : 'none';
+  });
+
+  // 简化：直接用 ID 映射重置
+  const map = {cover:'ulCoverStatus', videocheck:'ulVcStatus', border:'ulBdStatus', subtitle:'ulStStatus', drama:'ulDrStatus', flash:'ulFlStatus', spos:'ulSpStatus'};
+  for (const [f, id] of Object.entries(map)) {
+    const el = document.getElementById(id);
+    if (el && features.includes(f)) el.innerHTML = '<span class="spin"></span> 等待中...';
+  }
+  ['ulBdBar','ulDrBar','ulStBar','ulFlBar','ulSpBar'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.style.display = 'none';
+    const fill = document.getElementById(id + 'Fill'); if (fill) fill.style.width = '0%';
+  });
+
+  const body = {session_id: _ulSessionId, features, mode: _ulMode};
+  try {
+    const resp = await fetch('/api/upload/run-check', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '检测启动失败');
+
+    // 同步结果
+    const sync = data.sync_results || {};
+    for (const [func, r] of Object.entries(sync)) {
+      _ulRenderSync(func, r);
+    }
+
+    // 异步任务
+    const async_jobs = sync.async || {};
+    _ulSyncResults = sync;   // 保存同步结果（cover/videocheck）用于合并报告
+    for (const [func, job] of Object.entries(async_jobs)) {
+      if (!job.ok) {
+        const stEl = document.getElementById(map[func]);
+        if (stEl) stEl.innerHTML = '<span style="color:#b91c1c">✗ ' + (job.error||'失败') + '</span>';
+        continue;
+      }
+      if (func === 'border') {
+        _ulBorderJobId = job.job_id || null;
+        _ulPendingAsync.add('border');
+        _ulPollTimers.border = setInterval(ulPollBorder, 2000);
+      } else if (func === 'subtitle') {
+        _ulStIds = job.job_ids || [];
+        if (_ulStIds.length) {
+          _ulPendingAsync.add('subtitle');
+          _ulPollTimers.subtitle = setInterval(ulPollSub, 3000);
+        }
+      } else if (func === 'drama') {
+        _ulDrId = job.job_id; _ulPendingAsync.add('drama');
+        _ulPollTimers.drama = setInterval(ulPollDr, 2000);
+      } else if (func === 'flash') {
+        _ulFlId = job.job_id; _ulPendingAsync.add('flash');
+        _ulPollTimers.flash = setInterval(ulPollFl, 2000);
+      } else if (func === 'spos') {
+        if (job.total === 0 && job.message) {
+          const stEl = document.getElementById('ulSpStatus');
+          if (stEl) stEl.innerHTML = '<span style="color:#9ca3af">' + job.message + '</span>';
+          continue;
+        }
+        _ulSpId = job.job_id; _ulPendingAsync.add('spos');
+        _ulPollTimers.spos = setInterval(ulPollSp, 2000);
+      }
+    }
+    // 没有异步任务 → 立即生成合并报告
+    if (_ulPendingAsync.size === 0) setTimeout(() => _ulDoCombine(), 400);
+  } catch(e) {
+    alert(e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '▶ 开始检测';
+  }
+}
+
+function _ulRenderSync(func, r) {
+  const idMap = {cover:'ulCoverStatus', videocheck:'ulVcStatus'};
+  const resMap = {cover:'ulCoverResult', videocheck:'ulVcResult'};
+  const stEl = document.getElementById(idMap[func]);
+  const resEl = document.getElementById(resMap[func]);
+  if (!stEl) return;
+
+  if (r.error) { stEl.innerHTML = '<span style="color:#b91c1c">✗ ' + r.error + '</span>'; return; }
+  const problems = r.problems || [];
+  if (func === 'cover') {
+    stEl.innerHTML = problems.length === 0
+      ? '<span style="color:#166534">✓ 通过（共 ' + (r.total||0) + ' 项）</span>'
+      : '<span style="color:#c2410c">⚠ ' + problems.length + ' 个问题</span>';
+    if (r.items?.length && resEl) {
+      let html = '<div class="result-box" style="max-height:200px;overflow-y:auto;margin-top:4px">';
+      for (const it of r.items) {
+        const isOk = it.status.includes('✓');
+        html += '<div class="check-row"><span class="ck-name">' + it.label + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + it.status + '</span>' + (it.problems?.length ? '<span class="ck-problems">' + it.problems.join('；') + '</span>' : '') + '</div>';
+      }
+      resEl.innerHTML = html + '</div>';
+    }
+  } else if (func === 'videocheck') {
+    stEl.innerHTML = problems.length === 0
+      ? '<span style="color:#166534">✓ 通过（共 ' + (r.total||0) + ' 集）</span>'
+      : '<span style="color:#c2410c">⚠ ' + problems.length + ' 个问题</span>';
+    if (r.video_data?.length && resEl) {
+      let html = '<div class="result-box" style="max-height:200px;overflow-y:auto;margin-top:4px">';
+      for (const v of r.video_data) {
+        const isOk = !v.problems || v.problems.length === 0;
+        html += '<div class="check-row"><span class="ck-name">' + v.name + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + v.status + '</span>' + (v.problems?.length ? '<span class="ck-problems">' + v.problems.join('；') + '</span>' : '') + '</div>';
+      }
+      resEl.innerHTML = html + '</div>';
+    }
+  }
+}
+
+// 上传专用轮询（复用批量检测轮询模式，使用 ul* ID 前缀）
+let _ulStIds = [], _ulDrId = null, _ulFlId = null, _ulSpId = null;
+
+async function ulPollBorder() {
+  try {
+    const resp = await fetch('/api/video/border-results-light');
+    const data = await resp.json();
+    const item = (data.items||[]).find(i => i.task_name === '本地上传');
+    if (!item) return;
+    const done=item.done||0, total=item.total||0;
+    document.getElementById('ulBdBar').style.display = 'block';
+    document.getElementById('ulBdBarFill').style.width = (total>0?Math.round(done/total*100):0)+'%';
+    if (item.running) {
+      document.getElementById('ulBdStatus').innerHTML = '<span class="spin"></span> ' + done + '/' + total;
+    } else {
+      clearInterval(_ulPollTimers.border);
+      _ulAsyncDone('border');
+      document.getElementById('ulBdStatus').innerHTML = (item.fail_count||0)===0 ? '<span style="color:#166534">✓ 全部无黑边</span>' : '<span style="color:#c2410c">⚠ ' + item.fail_count + ' 集有黑边</span>';
+      if (item.report_url) document.getElementById('ulBdReportLink').innerHTML =
+        '<a class="link-btn" href="' + item.report_url + '" target="_blank">📄 查看</a> ' +
+        '<a class="link-btn" href="' + item.report_url + '" download style="background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+async function ulPollSp() {
+  if (!_ulSpId) return;
+  try {
+    const resp = await fetch('/api/subtitle-position/status/' + _ulSpId);
+    const s = await resp.json();
+    document.getElementById('ulSpBar').style.display = 'block';
+    document.getElementById('ulSpBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0)+'%';
+    if (s.running) {
+      document.getElementById('ulSpStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total + (s.current_file ? ' — ' + s.current_file : '');
+    } else {
+      clearInterval(_ulPollTimers.spos);
+      _ulAsyncDone('spos');
+      const rl = document.getElementById('ulSpReportLink');
+      if (s.error) {
+        document.getElementById('ulSpStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + s.error + '</span>';
+      } else if (s.offset_count > 0) {
+        document.getElementById('ulSpStatus').innerHTML = '<span style="color:#c2410c">⚠ ' + s.ok_count + ' 集检测完成，' + s.offset_count + ' 集位置偏移</span>';
+      } else {
+        document.getElementById('ulSpStatus').innerHTML = '<span style="color:#166534">✓ ' + s.ok_count + ' 集字幕位置一致</span>';
+      }
+      if (rl && !s.error) rl.innerHTML =
+        '<a class="link-btn" href="/api/subtitle-position/report/'+_ulSpId+'" target="_blank">📄 查看</a> ' +
+        '<a class="link-btn" href="/api/subtitle-position/report/'+_ulSpId+'" download style="background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+async function ulPollSub() {
+  if (!_ulStIds.length) { clearInterval(_ulPollTimers.subtitle); return; }
+  try {
+    const resp = await fetch('/api/subtitle/poll?jobs=' + _ulStIds.join(','));
+    const data = await resp.json();
+    const ss = data.statuses||[];
+    const done = ss.filter(s=>s.status==='done').length, fail=ss.filter(s=>s.status==='failed').length;
+    const total = ss.length;
+    document.getElementById('ulStBar').style.display = 'block';
+    document.getElementById('ulStBarFill').style.width = (total>0?Math.round((done+fail)/total*100):0)+'%';
+    if (ss.some(s=>s.status==='pending'||s.status==='running')) {
+      document.getElementById('ulStStatus').innerHTML = '<span class="spin"></span> ' + (done+fail) + '/' + total;
+    } else {
+      clearInterval(_ulPollTimers.subtitle);
+      _ulSubStatuses = ss;
+      _ulAsyncDone('subtitle');
+      document.getElementById('ulStStatus').innerHTML = fail===0 ? '<span style="color:#166534">✓ 全部完成</span>' : '<span style="color:#c2410c">⚠ ' + fail + ' 个失败</span>';
+    }
+  } catch {}
+}
+
+async function ulPollDr() {
+  if (!_ulDrId) return;
+  try {
+    const resp = await fetch('/api/drama/status/' + _ulDrId);
+    const s = await resp.json();
+    document.getElementById('ulDrBar').style.display = 'block';
+    document.getElementById('ulDrBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0)+'%';
+    if (s.running) {
+      document.getElementById('ulDrStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total;
+    } else {
+      clearInterval(_ulPollTimers.drama);
+      _ulAsyncDone('drama');
+      document.getElementById('ulDrStatus').innerHTML = s.error ? '<span style="color:#b91c1c">✗ '+s.error+'</span>' : '<span style="color:#166534">✓ 完成</span>';
+      if (!s.error) document.getElementById('ulDrReportLink').innerHTML =
+        '<a class="link-btn" href="/api/drama/report/'+_ulDrId+'" target="_blank">📄 查看</a> ' +
+        '<a class="link-btn" href="/api/drama/report/'+_ulDrId+'" download style="background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+async function ulPollFl() {
+  if (!_ulFlId) return;
+  try {
+    const resp = await fetch('/api/flash/status/' + _ulFlId);
+    const s = await resp.json();
+    document.getElementById('ulFlBar').style.display = 'block';
+    document.getElementById('ulFlBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0)+'%';
+    if (s.running) {
+      document.getElementById('ulFlStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total;
+    } else {
+      _ulAsyncDone('flash');
+      clearInterval(_ulPollTimers.flash);
+      document.getElementById('ulFlStatus').innerHTML = s.error ? '<span style="color:#b91c1c">✗ '+s.error+'</span>' : '<span style="color:#166534">✓ 完成</span>';
+      document.getElementById('ulFlResult').innerHTML = s.error ? '' :
+        '<a class="link-btn" href="/api/flash/report/'+_ulFlId+'" target="_blank">📄 查看</a> ' +
+        '<a class="link-btn" href="/api/flash/report/'+_ulFlId+'" download style="background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ── 合并报告（远程检测）──
+function _ulAsyncDone(func) {
+  _ulPendingAsync.delete(func);
+  if (_ulPendingAsync.size === 0 && !_ulCombined) {
+    document.getElementById('ulCombineStatus').innerHTML = '<span class="spin"></span> 全部检测完成，正在生成合并报告…';
+    setTimeout(() => _ulDoCombine(), 800);
+  }
+}
+function ulCombineNow() { _ulDoCombine(true); }
+
+async function _ulDoCombine(manual) {
+  if (_ulCombineBusy) return;
+  _ulCombineBusy = true;
+  const st = document.getElementById('ulCombineStatus');
+  if (manual) st.innerHTML = '<span class="spin"></span> 正在生成合并报告…';
+
+  // 字幕状态：优先用轮询缓存，否则实时查询
+  let subData = null;
+  if (_ulStIds.length) {
+    if (_ulSubStatuses.length) {
+      subData = {statuses: _ulSubStatuses};
+    } else {
+      try {
+        const resp = await fetch('/api/subtitle/poll?jobs=' + _ulStIds.join(','));
+        const d = await resp.json();
+        subData = {statuses: d.statuses || []};
+      } catch {}
+    }
+  }
+
+  const items = [];
+  if (_ulSyncResults.cover)      items.push({type:'cover', data:_ulSyncResults.cover});
+  if (_ulSyncResults.videocheck) items.push({type:'videocheck', data:_ulSyncResults.videocheck});
+  if (subData)                   items.push({type:'subtitle', data:subData});
+  if (_ulBorderJobId)            items.push({type:'border', id:_ulBorderJobId});
+  if (_ulSpId)                   items.push({type:'spos', id:_ulSpId});
+  if (_ulDrId)                   items.push({type:'drama', id:_ulDrId});
+  if (_ulFlId)                   items.push({type:'flash', id:_ulFlId});
+
+  if (!items.length) {
+    st.innerHTML = '<span style="color:#9ca3af">暂无可合并的报告</span>';
+    _ulCombineBusy = false;
+    return;
+  }
+  try {
+    const data = await _fetchJson('/api/reports/combine', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        title: '远程检测合并报告',
+        path: _ulSessionPath || '',
+        items,
+      }),
+    });
+    _ulCombined = true;
+    let txt = '✓ 合并报告已生成（' + data.parts.length + ' 份：' + data.parts.join(' / ') + '）';
+    if ((data.skipped || []).length) txt += '，未完成跳过：' + data.skipped.join(' / ');
+    st.innerHTML = '<span style="color:#166534">' + txt + '</span>';
+    document.getElementById('ulCombineLinks').innerHTML =
+      '<a class="link-btn" href="' + data.url + '" target="_blank" style="font-size:12px;padding:4px 12px">📦 查看合并报告</a> ' +
+      '<a class="link-btn" href="' + data.url + '" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+  } catch(e) {
+    st.innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    if (!manual) document.getElementById('ulCombineLinks').innerHTML =
+      '<a href="javascript:ulCombineNow()" style="font-size:12px;color:#0891b2">点击重试</a>';
+  } finally {
+    _ulCombineBusy = false;
+  }
+}
+
+// ===== 批量检测 =====
+let _btPollTimers = {};
+let _btMode = 'opening';  // 'opening' | 'tail'
+// 合并报告跟踪
+let _btSyncResults = {};
+let _btBorderKey   = null;
+let _btPendingAsync = new Set();
+let _btCombineBusy  = false;
+let _btCombined     = false;
+
+function btGetSelected() {
+  const cbs = document.querySelectorAll('.bt-func:checked');
+  return Array.from(cbs).map(cb => cb.dataset.func);
+}
+
+function btQuickSelect(mode) {
+  _btMode = mode;
+  // 先全部取消
+  document.querySelectorAll('.bt-func').forEach(cb => { cb.checked = false; });
+  const presets = {
+    opening: ['cover', 'videocheck', 'border', 'drama', 'flash'],   // 开头打包：无字幕
+    tail:    ['subtitle', 'videocheck', 'border', 'drama', 'flash'], // 尾巴检测：无封面
+  };
+  const targets = presets[mode] || [];
+  document.querySelectorAll('.bt-func').forEach(cb => {
+    if (targets.includes(cb.dataset.func)) cb.checked = true;
+  });
+  // 刷新路径提示
+  const root = document.getElementById('btPath').value.trim();
+  if (root) btUpdateHints(root);
+}
+
+function btPaste() {
+  navigator.clipboard.readText().then(t => {
+    const p = t.trim().replace(/^"|"$/g, '');
+    if (p) { document.getElementById('btPath').value = p; btUpdateHints(p); }
+  }).catch(() => {});
+}
+
+function btUpdateHints(root) {
+  const sep = root.includes('/') ? '/' : '\\';
+  if (_btMode === 'tail') {
+    // 尾巴检测：路径直接就是视频文件夹
+    document.getElementById('btCoverHint').textContent = '（不需要）';
+    document.getElementById('btDistHint').textContent  = root;
+  } else {
+    // 开头打包：root 下有「封面」和「投放版」子文件夹
+    const cover = root.replace(/[/\\\\]+$/, '') + sep + '封面';
+    const dist  = root.replace(/[/\\\\]+$/, '') + sep + '投放版';
+    document.getElementById('btCoverHint').textContent = cover;
+    document.getElementById('btDistHint').textContent  = dist;
+  }
+}
+
+document.getElementById('btPath').addEventListener('input', e => {
+  const v = e.target.value.trim();
+  if (v) btUpdateHints(v);
+});
+
+function btShowBlock(func, show) {
+  const blk = document.getElementById('btBlock-' + func);
+  if (blk) blk.style.display = show ? '' : 'none';
+}
+
+async function btStart() {
+  const root = document.getElementById('btPath').value.trim().replace(/^"|"$/g, '');
+  if (!root) { alert('请输入根目录路径'); return; }
+  const selected = btGetSelected();
+  if (!selected.length) { alert('请至少勾选一项功能'); return; }
+
+  const sep  = root.includes('/') ? '/' : '\\';
+  // 尾巴检测：输入路径就是视频文件夹；开头打包：root 下有 封面/投放版 子文件夹
+  const coverPath = _btMode === 'tail' ? null : root.replace(/[/\\\\]+$/, '') + sep + '封面';
+  const distPath  = _btMode === 'tail' ? root : root.replace(/[/\\\\]+$/, '') + sep + '投放版';
+  btUpdateHints(root);
+
+  // 停止旧轮询
+  Object.values(_btPollTimers).forEach(t => clearInterval(t));
+  _btPollTimers = {};
+  // 重置合并报告跟踪
+  _btSyncResults = {}; _btBorderKey = null; _btPendingAsync = new Set();
+  _btCombineBusy = false; _btCombined = false;
+  _btStJobIds = []; _btDrJobId = null; _btFlJobId = null; _btSpJobId = null;
+  document.getElementById('btCombineBar').style.display = 'block';
+  document.getElementById('btCombineStatus').innerHTML = '检测进行中，全部完成后将自动生成合并报告…';
+  document.getElementById('btCombineLinks').innerHTML = '';
+
+  const btn = document.getElementById('btRunBtn');
+  btn.disabled = true; btn.textContent = '检测中...';
+
+  // 重置所有区块
+  const blocks = ['cover','videocheck','border','subtitle','drama','flash','spos'];
+  const statusEls = {
+    cover:'btCoverStatus', videocheck:'btVcStatus', border:'btBdStatus',
+    subtitle:'btStStatus', drama:'btDrStatus', flash:'btFlStatus', spos:'btSpStatus'
+  };
+  for (const f of blocks) {
+    btShowBlock(f, selected.includes(f));
+    const st = document.getElementById(statusEls[f]);
+    if (st) st.innerHTML = '<span class="spin"></span> 等待中...';
+  }
+  ['btCoverResult','btVcResult','btStResult','btFlResult'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.innerHTML = '';
+  });
+  ['btBdReportLink','btDrReportLink','btSpReportLink'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.innerHTML = '';
+  });
+  ['btBdBar','btDrBar','btStBar','btFlBar','btSpBar'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.style.display = 'none';
+    const fill = document.getElementById(id + 'Fill'); if (fill) fill.style.width = '0%';
+  });
+
+  document.getElementById('btProgress').style.display = 'block';
+
+  // ── 封面检测（同步）──
+  if (selected.includes('cover')) {
+    try {
+      const resp = await fetch('/api/cover/check-path?path=' + encodeURIComponent(coverPath));
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || '请求失败（HTTP ' + resp.status + '）');
+      _btSyncResults.cover = data;
+      const errCount = (data.problems || []).length;
+      const missing  = data.missing || 0;
+      document.getElementById('btCoverStatus').innerHTML =
+        errCount === 0
+          ? '<span style="color:#166534">✓ 通过（共 ' + (data.total||0) + ' 项）</span>'
+          : '<span style="color:#c2410c">⚠ ' + errCount + ' 个问题' + (missing ? '，缺失 ' + missing + ' 个文件' : '') + '</span>';
+      if (data.items?.length) {
+        let html = '<div class="result-box" style="max-height:200px;overflow-y:auto;margin-top:4px">';
+        for (const it of data.items) {
+          const isOk = it.status.includes('✓');
+          const dim = (it.width && it.height) ? it.width + '×' + it.height : '';
+          const sz = it.size_kb != null ? it.size_kb + 'KB' : '';
+          const meta = [dim, sz].filter(Boolean).join('  ');
+          html += '<div class="check-row"><span class="ck-name">' + it.label + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + it.status + '</span>' +
+            (meta ? '<span class="ck-problems" style="color:#9ca3af">' + meta + '</span>' : '') +
+            (it.problems?.length ? '<span class="ck-problems">' + it.problems.join('；') + '</span>' : '') +
+            '</div>';
+        }
+        document.getElementById('btCoverResult').innerHTML = html + '</div>';
+      }
+    } catch(e) {
+      document.getElementById('btCoverStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 视频基础检查（同步）──
+  if (selected.includes('videocheck')) {
+    try {
+      const resp = await fetch('/api/video/check-path?path=' + encodeURIComponent(distPath));
+      const data = await resp.json();
+      _btSyncResults.videocheck = data;
+      const errCount = (data.problems || []).length;
+      document.getElementById('btVcStatus').innerHTML = errCount === 0
+        ? '<span style="color:#166534">✓ 通过（共 ' + (data.total||0) + ' 集）</span>'
+        : '<span style="color:#c2410c">⚠ ' + errCount + ' 个问题</span>';
+      if (data.video_data?.length) {
+        let html = '<div class="result-box" style="max-height:200px;overflow-y:auto;margin-top:4px">';
+        for (const v of data.video_data) {
+          const isOk = !v.problems || v.problems.length === 0;
+          html += '<div class="check-row"><span class="ck-name">' + v.name + '</span><span class="ck-status ' + (isOk?'ok':'err') + '">' + v.status + '</span>' + (v.problems?.length?'<span class="ck-problems">' + v.problems.join('；') + '</span>':'') + '</div>';
+        }
+        document.getElementById('btVcResult').innerHTML = html + '</div>';
+      }
+    } catch(e) {
+      document.getElementById('btVcStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 黑边检测（异步）──
+  if (selected.includes('border')) {
+    document.getElementById('btBdStatus').innerHTML = '<span class="spin"></span> 启动中...';
+    document.getElementById('btBdBar').style.display = 'block';
+    try {
+      const resp = await fetch('/api/video/border-path', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({path: distPath, min_px: 2, threshold: 16})
+      });
+      const data = await resp.json();
+      _btBorderKey = '__manual__'; _btPendingAsync.add('border');
+      if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+      document.getElementById('btBdStatus').innerHTML = '<span class="spin"></span> 检测中，共 ' + data.total + ' 个文件...';
+      _btPollTimers.border = setInterval(btPollBorder, 2000);
+    } catch(e) {
+      document.getElementById('btBdStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 字幕翻译（异步）──
+  if (selected.includes('subtitle')) {
+    document.getElementById('btStStatus').innerHTML = '<span class="spin"></span> 提交中...';
+    document.getElementById('btStBar').style.display = 'block';
+    try {
+      const resp = await fetch('/api/subtitle/submit-path?path=' + encodeURIComponent(distPath) + '&enhance=true');
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || '提交失败');
+      if (data.submitted === 0) {
+        document.getElementById('btStStatus').innerHTML = '<span style="color:#166534">✓ ' + (data.message || '全部已有字幕') + '</span>';
+        document.getElementById('btStBarFill').style.width = '100%';
+      } else {
+        _btPendingAsync.add('subtitle');
+        _btStJobIds = data.job_ids || [];
+        document.getElementById('btStStatus').innerHTML = '<span class="spin"></span> 翻译中，已提交 ' + data.submitted + ' 个...';
+        _btPollTimers.subtitle = setInterval(btPollSubtitle, 3000);
+      }
+    } catch(e) {
+      document.getElementById('btStStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 短剧拆解（异步）──
+  if (selected.includes('drama')) {
+    document.getElementById('btDrStatus').innerHTML = '<span class="spin"></span> 启动中...';
+    document.getElementById('btDrBar').style.display = 'block';
+    try {
+      const resp = await fetch('/api/drama/start', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({path: distPath, interval_sec: 1, strip_pct: 12, thumb_w: 320})
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) _btPendingAsync.add('drama'); throw new Error(data.detail || '启动失败');
+      _btDrJobId = data.job_id;
+      document.getElementById('btDrStatus').innerHTML = '<span class="spin"></span> 拆解中，共 ' + data.total + ' 个文件...';
+      _btPollTimers.drama = setInterval(btPollDrama, 2000);
+    } catch(e) {
+      document.getElementById('btDrStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 闪帧检测（异步）──
+  if (selected.includes('flash')) {
+    document.getElementById('btFlStatus').innerHTML = '<span class="spin"></span> 启动中...';
+    document.getElementById('btFlBar').style.display = 'block';
+    try {
+      const resp = await fetch('/api/flash/start', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({path: distPath, max_flash_frames: 5, diff_threshold: 30, thumb_w: 320})
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) _btPendingAsync.add('flash'); throw new Error(data.detail || '启动失败');
+      _btFlJobId = data.job_id;
+      document.getElementById('btFlStatus').innerHTML = '<span class="spin"></span> 检测中，共 ' + data.total + ' 个文件...';
+      _btPollTimers.flash = setInterval(btPollFlash, 2000);
+    } catch(e) {
+      document.getElementById('btFlStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  // ── 字幕位置检测（异步）──
+  if (selected.includes('spos')) {
+    document.getElementById('btSpStatus').innerHTML = '<span class="spin"></span> 启动中...';
+    document.getElementById('btSpBar').style.display = 'block';
+    try {
+      const resp = await fetch('/api/subtitle-position/start', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({path: distPath})
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+      _btSpJobId = data.job_id; _btPendingAsync.add('spos');
+      document.getElementById('btSpStatus').innerHTML = '<span class="spin"></span> 检测中，共 ' + data.total + ' 个文件...';
+      _btPollTimers.spos = setInterval(btPollSp, 2000);
+    } catch(e) {
+      document.getElementById('btSpStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    }
+  }
+
+  btn.disabled = false; btn.textContent = '▶ 开始批量检测';
+  // 没有异步任务 → 立即生成合并报告
+  if (_btPendingAsync.size === 0) setTimeout(() => _btDoCombine(), 500);
+}
+
+// ── 批量：黑边轮询 ──
+async function btPollBorder() {
+  try {
+    const resp = await fetch('/api/video/border-results-light');
+    const data = await resp.json();
+    const item = (data.items || []).find(i => i.task_name === '手动检测');
+    if (!item) return;
+    const done = item.done || 0, total = item.total || 0;
+    document.getElementById('btBdBarFill').style.width = (total>0?Math.round(done/total*100):0) + '%';
+    if (item.running) {
+      document.getElementById('btBdStatus').innerHTML = '<span class="spin"></span> ' + done + '/' + total + (item.current_file?' — '+item.current_file:'');
+    } else {
+      clearInterval(_btPollTimers.border);
+      _btAsyncDone('border');
+      const fc = item.fail_count || 0;
+      document.getElementById('btBdStatus').innerHTML = fc===0 ? '<span style="color:#166534">✓ 全部无黑边（共 '+total+' 集）</span>' : '<span style="color:#c2410c">⚠ '+fc+' 集有黑边</span>';
+      if (item.report_url) document.getElementById('btBdReportLink').innerHTML = '<a class="link-btn" href="'+item.report_url+'" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看</a> <a class="link-btn" href="'+item.report_url+'" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ── 批量：字幕轮询 ──
+let _btStJobIds = [];
+async function btPollSubtitle() {
+  if (!_btStJobIds.length) { clearInterval(_btPollTimers.subtitle); return; }
+  try {
+    const resp = await fetch('/api/subtitle/poll?jobs=' + _btStJobIds.join(','));
+    const data = await resp.json();
+    const statuses = data.statuses || [];
+    const doneCount = statuses.filter(s => s.status === 'done').length;
+    const failCount = statuses.filter(s => s.status === 'failed').length;
+    const pending   = statuses.filter(s => s.status === 'pending' || s.status === 'running').length;
+    const total = statuses.length;
+    const allDone = pending === 0 && total > 0;
+    const pct = total > 0 ? Math.round((doneCount+failCount)/total*100) : 0;
+    document.getElementById('btStBarFill').style.width = pct + '%';
+    if (!allDone) {
+      document.getElementById('btStStatus').innerHTML = '<span class="spin"></span> 翻译中 ' + (doneCount+failCount) + '/' + total;
+    } else {
+      clearInterval(_btPollTimers.subtitle);
+      _btAsyncDone('subtitle');
+      document.getElementById('btStBarFill').style.width = '100%';
+      document.getElementById('btStStatus').innerHTML = failCount===0
+        ? '<span style="color:#166534">✓ 全部完成（共 '+total+' 个）</span>'
+        : '<span style="color:#c2410c">⚠ 完成 '+doneCount+' 个，失败 '+failCount+' 个</span>';
+      if (failCount>0) {
+        const errs = statuses.filter(s=>s.status==='failed').map(s=>s.error||'未知错误').join('；');
+        document.getElementById('btStResult').innerHTML = '<div class="result-box" style="margin-top:4px;color:#b91c1c;font-size:12px">' + errs + '</div>';
+      }
+    }
+  } catch {}
+}
+
+// ── 批量：短剧拆解轮询 ──
+let _btDrJobId = null;
+async function btPollDrama() {
+  if (!_btDrJobId) return;
+  try {
+    const resp = await fetch('/api/drama/status/' + _btDrJobId);
+    const s = await resp.json();
+    document.getElementById('btDrBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0) + '%';
+    if (s.running) {
+      document.getElementById('btDrStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total + (s.current_file?' — '+s.current_file:'');
+    } else {
+      _btAsyncDone('drama');
+      clearInterval(_btPollTimers.drama);
+      document.getElementById('btDrStatus').innerHTML = s.error ? '<span style="color:#b91c1c">✗ '+s.error+'</span>' : '<span style="color:#166534">✓ 拆解完成（共 '+s.done+' 集）</span>';
+      if (!s.error) document.getElementById('btDrReportLink').innerHTML = '<a class="link-btn" href="/api/drama/report/'+_btDrJobId+'" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看</a> <a class="link-btn" href="/api/drama/report/'+_btDrJobId+'" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ── 批量：闪帧轮询 ──
+let _btFlJobId = null;
+async function btPollFlash() {
+  if (!_btFlJobId) return;
+  try {
+    const resp = await fetch('/api/flash/status/' + _btFlJobId);
+    const s = await resp.json();
+    document.getElementById('btFlBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0) + '%';
+    if (s.running) {
+      document.getElementById('btFlStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total + (s.current_file?' — '+s.current_file:'');
+    } else {
+      _btAsyncDone('flash');
+      clearInterval(_btPollTimers.flash);
+      const allFlash = (s.results||[]).flatMap(r=>(r.flash_events||[]).map(e=>Object.assign({},e,{file:r.file})));
+      document.getElementById('btFlStatus').innerHTML = s.error
+        ? '<span style="color:#b91c1c">✗ '+s.error+'</span>'
+        : (allFlash.length===0 ? '<span style="color:#166534">✓ 未发现闪帧</span>' : '<span style="color:#c2410c">⚠ 发现 '+allFlash.length+' 处闪帧</span>');
+      document.getElementById('btFlResult').innerHTML = s.error ? '' : '<a class="link-btn" href="/api/flash/report/'+_btFlJobId+'" target="_blank" style="font-size:12px;padding:4px 12px;display:inline-block;margin-top:4px">📄 查看</a> <a class="link-btn" href="/api/flash/report/'+_btFlJobId+'" download style="font-size:12px;padding:4px 12px;display:inline-block;margin-top:4px;background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ── 批量：字幕位置轮询 ──
+let _btSpJobId = null;
+async function btPollSp() {
+  if (!_btSpJobId) return;
+  try {
+    const resp = await fetch('/api/subtitle-position/status/' + _btSpJobId);
+    const s = await resp.json();
+    document.getElementById('btSpBarFill').style.width = (s.total?Math.round(s.done/s.total*100):0) + '%';
+    if (s.running) {
+      document.getElementById('btSpStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total + (s.current_file?' — '+s.current_file:'');
+    } else {
+      _btAsyncDone('spos');
+      clearInterval(_btPollTimers.spos);
+      const rl = document.getElementById('btSpReportLink');
+      if (s.error) {
+        document.getElementById('btSpStatus').innerHTML = '<span style="color:#b91c1c">✗ '+s.error+'</span>';
+      } else if (s.offset_count > 0) {
+        document.getElementById('btSpStatus').innerHTML = '<span style="color:#c2410c">⚠ '+s.ok_count+' 集检测完成，'+s.offset_count+' 集位置偏移</span>';
+      } else {
+        document.getElementById('btSpStatus').innerHTML = '<span style="color:#166534">✓ '+s.ok_count+' 集字幕位置一致</span>';
+      }
+      if (rl && !s.error) rl.innerHTML = '<a class="link-btn" href="/api/subtitle-position/report/'+_btSpJobId+'" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看</a> <a class="link-btn" href="/api/subtitle-position/report/'+_btSpJobId+'" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ── 合并报告（本地检测）──
+function _btAsyncDone(func) {
+  _btPendingAsync.delete(func);
+  if (_btPendingAsync.size === 0 && !_btCombined) {
+    document.getElementById('btCombineStatus').innerHTML = '<span class="spin"></span> 全部检测完成，正在生成合并报告…';
+    setTimeout(() => _btDoCombine(), 800);
+  }
+}
+function btCombineNow() { _btDoCombine(true); }
+
+async function _btDoCombine(manual) {
+  if (_btCombineBusy) return;
+  _btCombineBusy = true;
+  const st = document.getElementById('btCombineStatus');
+  if (manual) st.innerHTML = '<span class="spin"></span> 正在生成合并报告…';
+
+  // 字幕状态：优先用轮询缓存，否则实时查询
+  let subData = null;
+  if (_btStJobIds.length) {
+    try {
+      const resp = await fetch('/api/subtitle/poll?jobs=' + _btStJobIds.join(','));
+      const d = await resp.json();
+      subData = {statuses: d.statuses || []};
+    } catch {}
+  }
+
+  const root = (document.getElementById('btPath').value || '').trim();
+  const sep  = root.includes('/') ? '/' : '\\';
+  const distPath = _btMode === 'tail' ? root : (root ? root.replace(/[/\\\\]+$/, '') + sep + '投放版' : '');
+
+  const items = [];
+  if (_btSyncResults.cover)      items.push({type:'cover', data:_btSyncResults.cover});
+  if (_btSyncResults.videocheck) items.push({type:'videocheck', data:_btSyncResults.videocheck});
+  if (subData)                   items.push({type:'subtitle', data:subData});
+  if (_btBorderKey)              items.push({type:'border', id:_btBorderKey});
+  if (_btSpJobId)                items.push({type:'spos', id:_btSpJobId});
+  if (_btDrJobId)                items.push({type:'drama', id:_btDrJobId});
+  if (_btFlJobId)                items.push({type:'flash', id:_btFlJobId});
+
+  if (!items.length) {
+    st.innerHTML = '<span style="color:#9ca3af">暂无可合并的报告</span>';
+    _btCombineBusy = false;
+    return;
+  }
+  try {
+    const data = await _fetchJson('/api/reports/combine', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        title: '本地检测合并报告',
+        path: distPath || root,
+        items,
+      }),
+    });
+    _btCombined = true;
+    let txt = '✓ 合并报告已生成（' + data.parts.length + ' 份：' + data.parts.join(' / ') + '）';
+    if ((data.skipped || []).length) txt += '，未完成跳过：' + data.skipped.join(' / ');
+    st.innerHTML = '<span style="color:#166534">' + txt + '</span>';
+    document.getElementById('btCombineLinks').innerHTML =
+      '<a class="link-btn" href="' + data.url + '" target="_blank" style="font-size:12px;padding:4px 12px">📦 查看合并报告</a> ' +
+      '<a class="link-btn" href="' + data.url + '" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+  } catch(e) {
+    st.innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    if (!manual) document.getElementById('btCombineLinks').innerHTML =
+      '<a href="javascript:btCombineNow()" style="font-size:12px;color:#0891b2">点击重试</a>';
+  } finally {
+    _btCombineBusy = false;
+  }
+}
+
+// ===== 字幕位置检测（独立 Tab）=====
+let _spJobId = null, _spTimer = null;
+async function sposStart() {
+  const path = document.getElementById('spPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) return;
+  const btn = document.getElementById('spRunBtn');
+  btn.disabled = true; btn.textContent = '启动中...';
+  const prog = document.getElementById('spProgress');
+  prog.style.display = 'block';
+  document.getElementById('spBarFill').style.width = '0%';
+  document.getElementById('spStatus').innerHTML = '<span class="spin"></span> 正在提交...';
+  document.getElementById('spReportLink').innerHTML = '';
+  document.getElementById('spProgressText').textContent = '正在准备...';
+  try {
+    const resp = await fetch('/api/subtitle-position/start', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({path})
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+    _spJobId = data.job_id;
+    document.getElementById('spProgressText').textContent = '已启动，共 ' + data.total + ' 个文件...';
+    btn.textContent = '检测中...';
+    if (_spTimer) clearInterval(_spTimer);
+    _spTimer = setInterval(sposPoll, 2000);
+  } catch(e) {
+    document.getElementById('spStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+    btn.disabled = false; btn.textContent = '开始检测';
+  }
+}
+async function sposPoll() {
+  if (!_spJobId) return;
+  try {
+    const resp = await fetch('/api/subtitle-position/status/' + _spJobId);
+    const s = await resp.json();
+    const pct = s.total ? Math.round(s.done / s.total * 100) : 0;
+    document.getElementById('spBarFill').style.width = pct + '%';
+    if (s.running) {
+      document.getElementById('spStatus').innerHTML = '<span class="spin"></span> ' + s.done + '/' + s.total + (s.current_file ? ' — ' + s.current_file : '');
+    } else {
+      if (_spTimer) { clearInterval(_spTimer); _spTimer = null; }
+      const btn = document.getElementById('spRunBtn');
+      btn.disabled = false; btn.textContent = '开始检测';
+      if (s.error) {
+        document.getElementById('spStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + s.error + '</span>';
+      } else if (s.offset_count > 0) {
+        document.getElementById('spStatus').innerHTML = '<span style="color:#c2410c">⚠ ' + s.ok_count + ' 集一致，' + s.offset_count + ' 集位置偏移</span>';
+      } else {
+        document.getElementById('spStatus').innerHTML = '<span style="color:#166534">✓ ' + s.ok_count + ' 集字幕位置一致</span>';
+      }
+      if (!s.error) document.getElementById('spReportLink').innerHTML =
+        '<a class="link-btn" href="/api/subtitle-position/report/' + _spJobId + '" target="_blank" style="font-size:12px;padding:4px 12px">📄 查看</a> ' +
+        '<a class="link-btn" href="/api/subtitle-position/report/' + _spJobId + '" download style="font-size:12px;padding:4px 12px;background:#45475a">📥 下载</a>';
+    }
+  } catch {}
+}
+
+// ===== 封面检测 =====
+async function coverStart() {
+  const path = document.getElementById('cvPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) return;
+  const btn = document.getElementById('cvRunBtn');
+  btn.disabled = true; btn.textContent = '检查中...';
+  const prog = document.getElementById('cvProgress');
+  prog.style.display = 'block';
+  document.getElementById('cvStatus').innerHTML = '<span class="spin"></span> 检查中...';
+  document.getElementById('cvResult').innerHTML = '';
+  try {
+    const resp = await fetch('/api/cover/check-path?path=' + encodeURIComponent(path));
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || '请求失败（HTTP ' + resp.status + '）');
+    const errCount = (data.problems || []).length;
+    const missing  = data.missing || 0;
+    document.getElementById('cvStatus').innerHTML =
+      errCount === 0
+        ? '<span style="color:#166534">✓ 通过（共 ' + data.total + ' 项）</span>'
+        : '<span style="color:#c2410c">⚠ ' + errCount + ' 个问题' + (missing ? '，缺失 ' + missing + ' 个文件' : '') + '</span>';
+    if (data.items?.length) {
+      let html = '<div class="result-box" style="max-height:400px;overflow-y:auto;margin-top:4px">';
+      for (const it of data.items) {
+        const isOk  = it.status.includes('✓');
+        const dim   = (it.width && it.height) ? it.width + '×' + it.height : '';
+        const sz    = it.size_kb != null ? it.size_kb + 'KB' : '';
+        const meta  = [dim, sz].filter(Boolean).join('  ');
+        html += '<div class="check-row">' +
+          '<span class="ck-name">' + it.label + '</span>' +
+          '<span class="ck-status ' + (isOk ? 'ok' : 'err') + '">' + it.status + '</span>' +
+          (meta ? '<span class="ck-problems" style="color:#9ca3af">' + meta + '</span>' : '') +
+          (it.problems?.length ? '<span class="ck-problems">' + it.problems.join('；') + '</span>' : '') +
+          '</div>';
+      }
+      html += '</div>';
+      document.getElementById('cvResult').innerHTML = html;
+    }
+  } catch (e) {
+    document.getElementById('cvStatus').innerHTML = '<span style="color:#b91c1c">✗ ' + e.message + '</span>';
+  } finally {
+    btn.disabled = false; btn.textContent = '开始检查';
+  }
+}
+
+// ===== 闪帧检测 =====
+let _flJobId = null;
+let _flTimer = null;
+
+function flashPaste() {
+  navigator.clipboard.readText().then(t => {
+    const p = t.trim().replace(/^"|"$/g, '');
+    if (p) document.getElementById('flPath').value = p;
+  }).catch(() => {});
+}
+
+async function flashStart() {
+  const path = document.getElementById('flPath').value.trim().replace(/^"|"$/g, '');
+  if (!path) { alert('请输入视频文件夹路径'); return; }
+  const maxFrames = parseInt(document.getElementById('flMaxFrames').value) || 5;
+  const threshold = parseFloat(document.getElementById('flThreshold').value) || 30;
+  const thumbW    = parseInt(document.getElementById('flThumbW').value) || 320;
+
+  const btn = document.getElementById('flRunBtn');
+  btn.disabled = true; btn.textContent = '启动中...';
+
+  const prog = document.getElementById('flProgress');
+  prog.style.display = 'block';
+  document.getElementById('flProgressBar').style.width = '0%';
+  document.getElementById('flProgressText').textContent = '正在准备...';
+  document.getElementById('flResult').innerHTML = '<div class="msg info"><span class="spin"></span> 正在启动检测任务...</div>';
+
+  try {
+    const resp = await fetch('/api/flash/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ path, max_flash_frames: maxFrames, diff_threshold: threshold, thumb_w: thumbW })
+    });
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '启动失败');
+    _flJobId = data.job_id;
+    btn.textContent = '检测中...';
+    document.getElementById('flProgressText').textContent = '已启动，共 ' + data.total + ' 个文件，等待进度...';
+    if (_flTimer) clearInterval(_flTimer);
+    _flTimer = setInterval(_pollFlash, 2000);
+  } catch (e) {
+    document.getElementById('flResult').innerHTML = '<div class="msg err">✗ ' + e.message + '</div>';
+    btn.disabled = false; btn.textContent = '开始检测';
+  }
+}
+
+async function _pollFlash() {
+  if (!_flJobId) return;
+  try {
+    const resp = await fetch('/api/flash/status/' + _flJobId);
+    const s    = await resp.json();
+    const pct  = s.total ? Math.round(s.done / s.total * 100) : 0;
+    document.getElementById('flProgressBar').style.width = pct + '%';
+    if (s.running) {
+      document.getElementById('flProgressText').textContent =
+        '检测中 ' + s.done + '/' + s.total +
+        (s.current_file ? ' — ' + s.current_file : '');
+    } else {
+      clearInterval(_flTimer);
+      const doneJobId = _flJobId;
+      _flTimer = null;
+      _flJobId = null;
+      const btn = document.getElementById('flRunBtn');
+      btn.disabled = false; btn.textContent = '开始检测';
+
+      const allFlash = (s.results || []).flatMap(
+        r => (r.flash_events || []).map(e => Object.assign({}, e, { file: r.file }))
+      );
+
+      if (s.error) {
+        document.getElementById('flProgressText').innerHTML =
+          '<span style="color:#b91c1c">✗ ' + s.error + '</span>';
+        document.getElementById('flResult').innerHTML = '';
+      } else {
+        const total = (s.results || []).length;
+        document.getElementById('flProgressText').innerHTML = allFlash.length === 0
+          ? '<span style="color:#166534">✓ 未发现闪帧（共检测 ' + total + ' 个文件）</span>'
+          : '<span style="color:#c2410c">⚠ 发现 ' + allFlash.length + ' 处闪帧，共检测 ' + total + ' 个文件</span>';
+
+        // 报告按钮 + 明细
+        const reportBtn = '<a class="link-btn" href="/api/flash/report/' + doneJobId + '" target="_blank" style="font-size:12px;padding:4px 12px;display:inline-block;margin-bottom:8px">📄 查看闪帧报告</a>';
+        if (allFlash.length === 0) {
+          document.getElementById('flResult').innerHTML = reportBtn;
+        } else {
+          const byFile = {};
+          for (const ev of allFlash) {
+            if (!byFile[ev.file]) byFile[ev.file] = [];
+            byFile[ev.file].push(ev);
+          }
+          let html = reportBtn;
+          for (const [file, evs] of Object.entries(byFile)) {
+            html += '<div style="font-size:12px;font-weight:600;color:#374151;padding:6px 0 4px">' + file
+              + ' <span style="font-weight:400;color:#9ca3af">（' + evs.length + ' 处）</span></div>';
+            for (const ev of evs) {
+              html += '<div class="check-row">'
+                + '<span class="ck-name" style="color:#dc2626">⚡ ' + ev.tc + '</span>'
+                + '<span class="ck-status err">' + ev.frame_count + ' 帧闪帧</span>'
+                + '</div>';
+              if (ev.screenshot) {
+                html += '<div style="padding:2px 0 8px 16px">'
+                  + '<img src="data:image/jpeg;base64,' + ev.screenshot + '"'
+                  + ' style="max-width:220px;border-radius:4px;border:1px solid #e5e7eb">'
+                  + '</div>';
+              }
+            }
+          }
+          document.getElementById('flResult').innerHTML = html;
+        }
+      }
+    }
+  } catch { /* 忽略轮询错误 */ }
+}
+</script>
+
+<!-- ═══ 全局悬浮控制栏 ═══ -->
+<div id="globalCtrl" class="global-ctrl">
+  <span class="gc-dot idle" id="gcDot"></span>
+  <span class="gc-label" id="gcLabel">⏳ 空闲</span>
+  <button class="gc-btn-stop" id="gcStopBtn" onclick="globalStopAll()" disabled>⏹ 停止全部</button>
+</div>
+
+</body>
+</html>

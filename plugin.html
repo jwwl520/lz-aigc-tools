@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>审片路径填写</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      font-size: 14px;
+      color: #1f2328;
+      background: #f9f7f3;
+      padding: 16px;
+    }
+    h2 { font-size: 15px; font-weight: 600; margin-bottom: 12px; color: #0f766e; }
+    .card {
+      background: #fff;
+      border: 1px solid #e2ddd4;
+      border-radius: 12px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .label { font-size: 11px; color: #6b7280; margin-bottom: 4px; margin-top: 8px; }
+    .label:first-child { margin-top: 0; }
+    .value {
+      font-size: 14px;
+      word-break: break-all;
+      line-height: 1.5;
+      min-height: 20px;
+      color: #1f2328;
+    }
+    .value.placeholder { color: #aaa; font-style: italic; }
+    button {
+      width: 100%;
+      padding: 10px 0;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      background: #0f766e;
+      color: #fff;
+      transition: opacity .15s;
+    }
+    button:disabled { opacity: .45; cursor: default; }
+    button:not(:disabled):hover { opacity: .85; }
+    .status {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      line-height: 1.5;
+      display: none;
+    }
+    .status.ok  { background: #dcfce7; color: #166534; display: block; }
+    .status.err { background: #fee2e2; color: #b91c1c; display: block; }
+    .status.info{ background: #e0f2fe; color: #0369a1; display: block; }
+    .status { word-break: break-all; }
+    .btn-row { display: flex; gap: 8px; margin-bottom: 0; }
+    .btn-row button { flex: 1; }
+    #btnTranslate { background: #7c3aed; }
+    #btnTranslate:not(:disabled):hover { opacity: .85; }
+    .spin {
+      display: inline-block; width: 14px; height: 14px;
+      border: 2px solid #d1d5db; border-top-color: #0f766e;
+      border-radius: 50%; animation: spin .7s linear infinite;
+      vertical-align: middle; margin-right: 6px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .field-cfg {
+      display: flex; gap: 6px; margin-bottom: 10px; align-items: center;
+    }
+    .field-cfg input {
+      flex: 1; border: 1px solid #d1d5db; border-radius: 6px;
+      padding: 5px 7px; font-size: 12px; outline: none; min-width: 0;
+    }
+    .field-cfg input:focus { border-color: #0f766e; }
+    .field-cfg button {
+      width: auto; padding: 5px 10px; font-size: 12px; font-weight: 500; flex-shrink: 0;
+    }
+    /* 字幕进度面板 */
+    .sub-panel {
+      margin-top: 10px;
+      background: #fff;
+      border: 1px solid #e2ddd4;
+      border-radius: 12px;
+      overflow: hidden;
+      display: none;
+    }
+    .sub-panel.visible { display: block; }
+    .sub-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: #f3f0fb;
+      border-bottom: 1px solid #e2ddd4;
+      font-size: 12px;
+      font-weight: 600;
+      color: #5b21b6;
+    }
+    .sub-panel-body { padding: 10px 12px; }
+    .progress-bar-wrap {
+      background: #e5e7eb;
+      border-radius: 99px;
+      height: 6px;
+      overflow: hidden;
+      margin: 6px 0;
+    }
+    .progress-bar-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #7c3aed, #a78bfa);
+      transition: width .4s ease;
+      width: 0%;
+    }
+    .sub-step {
+      font-size: 12px;
+      color: #6b7280;
+      margin-top: 4px;
+      line-height: 1.5;
+      word-break: break-all;
+    }
+    .sub-step.ok  { color: #166534; }
+    .sub-step.err { color: #b91c1c; }
+    /* 视频检查面板 */
+    .check-panel {
+      margin-top: 10px;
+      background: #fff;
+      border: 1px solid #e2ddd4;
+      border-radius: 12px;
+      overflow: hidden;
+      display: none;
+    }
+    .check-panel.visible { display: block; }
+    .check-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: #fff7ed;
+      border-bottom: 1px solid #e2ddd4;
+      font-size: 12px;
+      font-weight: 600;
+      color: #c2410c;
+    }
+    .check-panel-body {
+      padding: 8px 12px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .check-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      font-size: 12px;
+      line-height: 1.5;
+      padding: 3px 0;
+      border-bottom: 1px solid #f3f4f6;
+      word-break: break-all;
+    }
+    .check-row:last-child { border-bottom: none; }
+    .check-row .ck-name { flex-shrink: 0; color: #374151; font-weight: 500; }
+    .check-row .ck-status { flex-shrink: 0; }
+    .check-row .ck-status.ok  { color: #166534; }
+    .check-row .ck-status.err { color: #b91c1c; }
+    .check-row .ck-problems { color: #6b7280; font-size: 11px; }
+    /* 黑边检测面板 */
+    .border-panel {
+      margin-top: 10px;
+      background: #fff;
+      border: 1px solid #e2ddd4;
+      border-radius: 12px;
+      overflow: hidden;
+      display: none;
+    }
+    .border-panel.visible { display: block; }
+    .border-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      background: #eef2ff;
+      border-bottom: 1px solid #e2ddd4;
+      font-size: 12px;
+      font-weight: 600;
+      color: #4338ca;
+    }
+    .border-panel-body {
+      padding: 8px 12px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <h2>审片路径填写</h2>
+
+  <div class="card">
+    <div class="label">字段配置（任务名称 / 供应商）</div>
+    <div class="field-cfg">
+      <input id="fieldTaskName" type="text" value="名称" placeholder="任务名称字段">
+      <input id="fieldVendor" type="text" value="供应商" placeholder="供应商字段">
+      <button id="btnRefresh">刷新</button>
+    </div>
+    <div class="label">任务名称</div>
+    <div class="value placeholder" id="taskValue">（请在表格中选择一行）</div>
+    <div class="label">供应商</div>
+    <div class="value placeholder" id="vendorValue">—</div>
+  </div>
+
+  <button id="btnRun" disabled>扫描并填写路径</button>
+  <div class="status" id="status"></div>
+  <button id="btnTranslate" disabled style="margin-top:8px;background:#7c3aed">翻译字幕</button>
+  <button id="btnCheck" disabled style="margin-top:8px;background:#ea580c">🔍 视频基础检查</button>
+  <button id="btnBorder" disabled style="margin-top:8px;background:#4f46e5">🔲 黑边检测</button>
+  <div id="borderSettings" style="display:none;background:#f5f3ff;border:1px solid #c4b5fd;border-radius:6px;padding:8px 10px;margin-top:6px;font-size:12px">
+    <div style="color:#6d28d9;font-weight:600;margin-bottom:6px">⚙ 检测参数</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>最小厚度(px)</span>
+        <input id="bdMinPx" type="number" value="2" min="1" max="50" style="width:100%;padding:2px 4px;border:1px solid #c4b5fd;border-radius:4px;font-size:12px">
+      </label>
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>采样帧数</span>
+        <input id="bdSampleFrames" type="number" value="30" min="5" max="300" style="width:100%;padding:2px 4px;border:1px solid #c4b5fd;border-radius:4px;font-size:12px">
+      </label>
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>黑色亮度阈值</span>
+        <input id="bdThreshold" type="number" value="16" min="1" max="64" style="width:100%;padding:2px 4px;border:1px solid #c4b5fd;border-radius:4px;font-size:12px">
+      </label>
+    </div>
+    <div style="color:#9ca3af;font-size:10px;margin-top:4px">厚度越小越严格 · 帧数越多越准确但更慢 · 亮度阈值越大判定越宽松</div>
+  </div>
+  <div style="text-align:right;margin-top:4px">
+    <a id="bdSettingsToggle" href="javascript:void(0)" style="font-size:11px;color:#7c3aed;text-decoration:none">⚙ 自定义参数</a>
+  </div>
+  <button id="btnAddChild" disabled style="margin-top:8px;background:#059669">📋 创建子记录</button>
+  <div id="childRecordSettings" style="display:none;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:8px 10px;margin-top:6px;font-size:12px">
+    <div style="color:#065f46;font-weight:600;margin-bottom:6px">⚙ 创建选项</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>父记录字段名</span>
+        <input id="childParentField" type="text" value="父记录" style="width:100%;padding:2px 4px;border:1px solid #bbf7d0;border-radius:4px;font-size:12px">
+      </label>
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>名称字段名</span>
+        <input id="childNameField" type="text" value="名称" style="width:100%;padding:2px 4px;border:1px solid #bbf7d0;border-radius:4px;font-size:12px">
+      </label>
+      <label style="display:flex;flex-direction:column;gap:2px;color:#4b5563">
+        <span>延续到数字</span>
+        <input id="childEndNum" type="number" value="10" min="1" style="width:100%;padding:2px 4px;border:1px solid #bbf7d0;border-radius:4px;font-size:12px">
+      </label>
+    </div>
+    <div style="color:#9ca3af;font-size:10px;margin-top:4px">选中已有子记录（如"测试5"）→ 输入延续到的数字 → 自动创建后续编号记录</div>
+  </div>
+  <div style="text-align:right;margin-top:4px">
+    <a id="childSettingsToggle" href="javascript:void(0)" style="font-size:11px;color:#059669;text-decoration:none">⚙ 创建选项</a>
+  </div>
+  <div class="status" id="childStatus"></div>
+
+  <div style="margin-top:8px;text-align:right;font-size:12px">
+    <a href="/monitor" target="_blank" style="color:#0f766e;text-decoration:none;margin-right:10px">📊 监控面板</a>
+    <a href="/background" target="_blank" style="color:#9ca3af;text-decoration:none">⚙ 后台服务</a>
+  </div>
+  <div class="sub-panel" id="subPanel">
+    <div class="sub-panel-header">
+      <span>字幕翻译进度</span>
+      <span id="subCountLabel"></span>
+    </div>
+    <div class="sub-panel-body">
+      <div class="progress-bar-wrap"><div class="progress-bar-fill" id="subBar"></div></div>
+      <div class="sub-step" id="subStep">等待中...</div>
+    </div>
+  </div>
+
+  <div class="check-panel" id="checkPanel">
+    <div class="check-panel-header">
+      <span>🔍 视频基础检查</span>
+      <span id="checkSummaryLabel"></span>
+    </div>
+    <div class="check-panel-body" id="checkPanelBody"></div>
+  </div>
+
+  <div class="border-panel" id="borderPanel">
+    <div class="border-panel-header">
+      <span>🔲 黑边检测</span>
+      <span id="borderSummaryLabel"></span>
+    </div>
+    <div class="border-panel-body" id="borderPanelBody"></div>
+  </div>
+
+<script type="module">
+import { bitable } from 'https://unpkg.com/@lark-base-open/js-sdk/dist/index.mjs';
+
+const taskValueEl     = document.getElementById('taskValue');
+const vendorValueEl   = document.getElementById('vendorValue');
+const btnRun          = document.getElementById('btnRun');
+const btnRefresh      = document.getElementById('btnRefresh');
+const btnTranslate    = document.getElementById('btnTranslate');
+const btnCheck        = document.getElementById('btnCheck');
+const btnBorder       = document.getElementById('btnBorder');
+const btnAddChild     = document.getElementById('btnAddChild');
+const childStatusEl   = document.getElementById('childStatus');
+const fieldTaskNameEl = document.getElementById('fieldTaskName');
+const fieldVendorEl   = document.getElementById('fieldVendor');
+const statusEl        = document.getElementById('status');
+const subPanelEl      = document.getElementById('subPanel');
+const subBarEl        = document.getElementById('subBar');
+const subStepEl       = document.getElementById('subStep');
+const subCountLabelEl = document.getElementById('subCountLabel');
+const checkPanelEl    = document.getElementById('checkPanel');
+const checkPanelBody  = document.getElementById('checkPanelBody');
+const checkSummaryLabel = document.getElementById('checkSummaryLabel');
+const borderPanelEl      = document.getElementById('borderPanel');
+const borderPanelBody    = document.getElementById('borderPanelBody');
+const borderSummaryLabel = document.getElementById('borderSummaryLabel');
+
+let currentTaskName = '';
+let currentVendor   = '';
+let currentRecordId = '';
+let currentTable    = null;
+let currentJobIds   = [];
+let pollTimer       = null;
+const recordTranslations = new Map(); // recordId → job_ids[]（切换行时保留翻译进度）
+const recordCheckResults = new Map();  // recordId → { html, summary }（切换行时保留检查结果）
+const recordSubStates    = new Map();  // recordId → { html, pct, count, cls }（切换行时保留字幕面板）
+const recordBorderResults = new Map(); // recordId → { html, summary }（切换行时保留黑边结果）
+
+// ── localStorage 持久化（侧边栏关闭后状态不丢失）──────────────────────────
+const _LS_JOBS   = 'ft_jobs';   // { recordId: [jobIds] }
+const _LS_CHECKS = 'ft_checks'; // { recordId: {html, summary} }
+const _LS_BORDERS = 'ft_borders'; // { recordId: {html, summary} }
+function _lsGet(k) { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch { return {}; } }
+function _lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+function saveJobsLS() {
+  const o = {}; for (const [k, v] of recordTranslations) o[k] = v; _lsSet(_LS_JOBS, o);
+}
+function deleteJobLS(recordId) {
+  const o = _lsGet(_LS_JOBS); delete o[recordId]; _lsSet(_LS_JOBS, o);
+}
+function saveCheckLS(recordId, data) {
+  const o = _lsGet(_LS_CHECKS); o[recordId] = data; _lsSet(_LS_CHECKS, o);
+}
+function saveBorderLS(recordId, data) {
+  const o = _lsGet(_LS_BORDERS); o[recordId] = data; _lsSet(_LS_BORDERS, o);
+}
+function deleteBorderLS(recordId) {
+  const o = _lsGet(_LS_BORDERS); delete o[recordId]; _lsSet(_LS_BORDERS, o);
+}
+// 页面加载时恢复
+{ const j = _lsGet(_LS_JOBS);   for (const [k,v] of Object.entries(j)) recordTranslations.set(k,v); }
+{ const c = _lsGet(_LS_CHECKS); for (const [k,v] of Object.entries(c)) recordCheckResults.set(k,v); }
+{ const b = _lsGet(_LS_BORDERS); for (const [k,v] of Object.entries(b)) recordBorderResults.set(k,v); }
+
+// ── BroadcastChannel（与后台页面实时同步）────────────────────────────────
+let _bc = null;
+try { _bc = new BroadcastChannel('feishu_subtitle'); } catch (_) {}
+if (_bc) {
+  _bc.onmessage = ({ data }) => {
+    if (data.type === 'job_update') {
+      const statuses = data.statuses || [];
+      for (const [recordId, jobIds] of recordTranslations) {
+        const mine  = statuses.filter(s => jobIds.includes(s.job_id));
+        if (!mine.length) continue;
+        const done   = mine.filter(s => s.status === 'done').length;
+        const failed = mine.filter(s => s.status === 'failed').length;
+        const total  = mine.length;
+        const avg    = Math.round(mine.reduce((a, s) => a + (s.progress || 0), 0) / total);
+        const running = mine.find(s => s.status === 'running' || s.status === 'pending');
+        const st = {
+          html:  running ? `<span class="spin"></span>${running.step || '排队中...'}` : (failed ? `⚠ ${done}/${total} 完成，${failed} 失败` : `✓ 全部翻译完成`),
+          cls:   'sub-step' + (done === total && !failed ? ' ok' : failed ? ' err' : ''),
+          pct:   avg + '%',
+          count: `${done + failed}/${total}`,
+        };
+        recordSubStates.set(recordId, st);
+        if (recordId === currentRecordId) {
+          subPanelEl.classList.add('visible');
+          subStepEl.innerHTML  = st.html;
+          subStepEl.className  = st.cls;
+          subBarEl.style.width = st.pct;
+          subCountLabelEl.textContent = st.count;
+        }
+      }
+    } else if (data.type === 'job_done') {
+      const { recordId } = data;
+      if (recordId === currentRecordId) {
+        currentJobIds = []; stopPolling(); btnTranslate.disabled = false;
+        setSubPanel('✓ 翻译完成', 100, 'ok'); setSubCount('');
+      }
+      recordTranslations.delete(recordId);
+      recordSubStates.delete(recordId);
+      deleteJobLS(recordId);
+    }
+  };
+}
+
+function setStatus(msg, type = 'info') {
+  statusEl.className = 'status ' + type;
+  statusEl.innerHTML = msg;
+}
+function clearStatus() {
+  statusEl.className = 'status';
+  statusEl.textContent = '';
+}
+function setSubPanel(msg, pct, type) {
+  subPanelEl.classList.add('visible');
+  subBarEl.style.width = (pct ?? 0) + '%';
+  subStepEl.className = 'sub-step' + (type ? ' ' + type : '');
+  subStepEl.innerHTML = msg;
+}
+function setSubCount(txt) {
+  subCountLabelEl.textContent = txt || '';
+}
+function clearSubStatus() {
+  subPanelEl.classList.remove('visible');
+  subBarEl.style.width = '0%';
+  subStepEl.className = 'sub-step';
+  subStepEl.textContent = '等待中...';
+  subCountLabelEl.textContent = '';
+}
+function clearCheckPanel() {
+  checkPanelEl.classList.remove('visible');
+  checkPanelBody.innerHTML = '';
+  checkSummaryLabel.textContent = '';
+}
+function clearBorderPanel() {
+  borderPanelEl.classList.remove('visible');
+  borderPanelBody.innerHTML = '';
+  borderSummaryLabel.textContent = '';
+}
+
+async function getCellText(table, fieldName, recordId) {
+  try {
+    const field = await table.getFieldByName(fieldName);
+    const cell  = await field.getCell(recordId);
+    const val   = await cell.getValue();
+    if (Array.isArray(val)) return val.map(v => (typeof v === 'object' && v !== null ? v.text ?? '' : String(v))).join('');
+    if (val !== null && val !== undefined && typeof val === 'object') return val.text ?? '';
+    if (val !== null && val !== undefined) return String(val);
+    return '';
+  } catch (_) {
+    try {
+      const list = await table.getFieldMetaList();
+      const meta = list.find(f => f.name === fieldName);
+      if (meta) return await table.getCellString(meta.id, recordId).catch(() => '');
+    } catch (_2) {}
+    return '';
+  }
+}
+
+function toErrorText(err) {
+  if (err instanceof Error) return err.message;
+  try {
+    return JSON.stringify(err);
+  } catch (_e) {
+    return String(err);
+  }
+}
+
+function findFieldMeta(fieldMetas, fieldName) {
+  const fieldMeta = fieldMetas.find(item => item.name === fieldName);
+  if (!fieldMeta) throw new Error(`未找到字段"${fieldName}"`);
+  return fieldMeta;
+}
+
+function buildTextSegments(text) {
+  return [{ type: 'text', text: String(text ?? '') }];
+}
+
+function buildSingleSelectValue(fieldMeta, optionName) {
+  const options = fieldMeta.property?.options || [];
+  const option = options.find(item => item.name === optionName);
+  if (!option) throw new Error(`字段"${fieldMeta.name}"未找到选项"${optionName}"`);
+  return { id: option.id, text: option.name };
+}
+
+async function writeScanFields(table, recordId, scanData) {
+  const fieldMetas = await table.getFieldMetaList();
+  const pathMeta = findFieldMeta(fieldMetas, '路径');
+  const localScanMeta = findFieldMeta(fieldMetas, '本地文件扫描');
+  const episodeMeta = findFieldMeta(fieldMetas, '尾巴视频集数');
+
+  await table.setCellValue(pathMeta.id, recordId, buildTextSegments(scanData.path));
+  await table.setCellValue(episodeMeta.id, recordId, Number(scanData.mp4_count || 0));
+  await table.setCellValue(localScanMeta.id, recordId, buildSingleSelectValue(localScanMeta, '已识别到'));
+}
+
+// ── 字幕翻译 ──────────────────────────────────────────────────────────────
+
+function stopPolling() {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+async function writeSubtitleField(optionName) {
+  if (!currentTable || !currentRecordId) return;
+  try {
+    const metas = await currentTable.getFieldMetaList();
+    const meta = metas.find(m => m.name === '字幕翻译');
+    if (!meta) return;
+    const options = meta.property?.options || [];
+    const opt = options.find(o => o.name === optionName);
+    if (!opt) return;
+    await currentTable.setCellValue(meta.id, currentRecordId, { id: opt.id, text: opt.name });
+  } catch (_) {}
+}
+
+function _saveSubState(recordId) {
+  if (subPanelEl.classList.contains('visible')) {
+    recordSubStates.set(recordId, {
+      html:  subStepEl.innerHTML,
+      cls:   subStepEl.className,
+      pct:   subBarEl.style.width,
+      count: subCountLabelEl.textContent,
+    });
+  }
+}
+
+function startPolling(jobIds) {
+  stopPolling();
+  const pollingRecord = currentRecordId;
+  pollTimer = setInterval(async () => {
+    if (!jobIds.length) { stopPolling(); return; }
+    try {
+      const r = await fetch(`/api/subtitle/poll?jobs=${jobIds.join(',')}`);
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || '轮询失败');
+      const list = d.statuses || [];
+      const done   = list.filter(s => s.status === 'done').length;
+      const failed = list.filter(s => s.status === 'failed').length;
+      const lost   = list.filter(s => s.status === 'not_found').length;
+      const total  = list.length;
+      const avg    = total ? Math.round(list.reduce((a, s) => a + (s.progress || 0), 0) / total) : 0;
+      if (done + failed + lost >= total && total > 0) {
+        stopPolling();
+        recordTranslations.delete(pollingRecord);
+        recordSubStates.delete(pollingRecord);
+        deleteJobLS(pollingRecord);
+        if (pollingRecord === currentRecordId) {
+          currentJobIds = [];
+          btnTranslate.disabled = false;
+          if (failed === 0 && lost === 0) {
+            setSubPanel(`✓ 全部翻译完成，共 ${done} 个视频`, 100, 'ok');
+            setSubCount(`${done}/${total}`);
+            await writeSubtitleField('已翻译');
+          } else {
+            const errMsgs = list
+              .filter(s => s.status === 'failed' || s.status === 'not_found')
+              .map(s => s.error || (s.status === 'not_found' ? '任务不存在（可能服务重启）' : '未知错误'))
+              .join('；');
+            const bad = failed + lost;
+            setSubPanel(`⚠ 完成 ${done}/${total}，异常 ${bad}：${errMsgs}`, 100, 'err');
+            setSubCount(`${done + bad}/${total}`);
+          }
+        }
+      } else {
+        const running = list.find(s => s.status === 'running' || s.status === 'pending');
+        const curStep = running?.step || (lost > 0 ? '任务丢失（服务可能重启），请重新提交翻译' : '排队中...');
+        recordSubStates.set(pollingRecord, {
+          html:  `<span class="spin"></span>${curStep}`,
+          cls:   'sub-step',
+          pct:   avg + '%',
+          count: `${done + failed}/${total}`,
+        });
+        if (pollingRecord === currentRecordId) {
+          setSubCount(`${done + failed}/${total}`);
+          setSubPanel(`<span class="spin"></span>${curStep}`, avg, null);
+        }
+      }
+    } catch (e) {
+      if (pollingRecord === currentRecordId) {
+        setSubPanel('轮询出错：' + toErrorText(e), 0, 'err');
+      }
+    }
+  }, 3000);
+}
+
+async function doTranslate() {
+  if (!currentTaskName || !currentVendor || !currentRecordId) return;
+  stopPolling();
+  btnTranslate.disabled = true;
+  setSubPanel('<span class="spin"></span>正在提交字幕翻译任务...', 0, null);
+  try {
+    const url = `/api/subtitle/submit/${encodeURIComponent(currentTaskName)}/${encodeURIComponent(currentVendor)}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '提交失败');
+    currentJobIds = data.job_ids;
+    recordTranslations.set(currentRecordId, [...currentJobIds]);
+    saveJobsLS();
+    if (_bc) _bc.postMessage({ type: 'submit_jobs', recordId: currentRecordId, jobIds: currentJobIds });
+    setSubPanel(`<span class="spin"></span>已提交 ${data.submitted}/${data.file_count} 个视频...`, 2, null);
+    setSubCount(`0/${data.submitted}`);
+    await writeSubtitleField('翻译中');
+    startPolling(currentJobIds);
+  } catch (e) {
+    setSubPanel('✗ ' + toErrorText(e), 0, 'err');
+    btnTranslate.disabled = false;
+  }
+}
+
+async function readSelection() {
+  clearStatus();
+  if (currentRecordId && currentJobIds.length) {
+    recordTranslations.set(currentRecordId, [...currentJobIds]);
+  }
+  if (currentRecordId) { _saveSubState(currentRecordId); }
+  if (currentRecordId && checkPanelEl.classList.contains('visible')) {
+    const _ckData = { html: checkPanelBody.innerHTML, summary: checkSummaryLabel.textContent };
+    recordCheckResults.set(currentRecordId, _ckData);
+    saveCheckLS(currentRecordId, _ckData);
+  }
+  if (currentRecordId && borderPanelEl.classList.contains('visible')) {
+    const _bdData = { html: borderPanelBody.innerHTML, summary: borderSummaryLabel.textContent };
+    recordBorderResults.set(currentRecordId, _bdData);
+    saveBorderLS(currentRecordId, _bdData);
+  }
+  clearSubStatus();
+  clearCheckPanel();
+  clearBorderPanel();
+  stopPolling();
+  currentJobIds = [];
+  currentTaskName = ''; currentVendor = ''; currentRecordId = '';
+  taskValueEl.textContent  = '（请在表格中选择一行）';
+  taskValueEl.className    = 'value placeholder';
+  vendorValueEl.textContent = '—';
+  vendorValueEl.className  = 'value placeholder';
+  btnRun.disabled = true;
+  btnTranslate.disabled = true;
+  btnCheck.disabled = true;
+  btnBorder.disabled = true;
+  btnAddChild.disabled = true;
+  childStatusEl.className = 'status';
+  try {
+    const selection = await bitable.base.getSelection();
+    const { tableId, recordId } = selection;
+    if (!tableId || !recordId) return;
+
+    currentRecordId = recordId;
+    currentTable    = await bitable.base.getTableById(tableId);
+
+    const taskField   = fieldTaskNameEl.value.trim() || '名称';
+    const vendorField = fieldVendorEl.value.trim()   || '供应商';
+
+    currentTaskName = await getCellText(currentTable, taskField,   recordId);
+    currentVendor   = await getCellText(currentTable, vendorField, recordId);
+
+    if (currentTaskName) {
+      taskValueEl.textContent = currentTaskName;
+      taskValueEl.className   = 'value';
+    } else {
+      taskValueEl.textContent = `字段"${taskField}"无值`;
+      taskValueEl.className   = 'value placeholder';
+    }
+    if (currentVendor) {
+      vendorValueEl.textContent = currentVendor;
+      vendorValueEl.className   = 'value';
+    } else {
+      vendorValueEl.textContent = `字段"${vendorField}"无值`;
+      vendorValueEl.className   = 'value placeholder';
+    }
+
+    const savedJobs = recordTranslations.get(recordId);
+    if (savedJobs?.length) {
+      currentJobIds = savedJobs;
+      btnTranslate.disabled = true;
+      btnRun.disabled = false;
+      btnCheck.disabled = false;
+      btnBorder.disabled = false;
+      btnAddChild.disabled = false;
+      const savedSub = recordSubStates.get(recordId);
+      if (savedSub) {
+        subPanelEl.classList.add('visible');
+        subStepEl.innerHTML  = savedSub.html;
+        subStepEl.className  = savedSub.cls;
+        subBarEl.style.width = savedSub.pct;
+        subCountLabelEl.textContent = savedSub.count;
+      } else {
+        setSubPanel('<span class="spin"></span>翻译进行中（恢复连接）...', 0, null);
+      }
+      const savedCheck = recordCheckResults.get(recordId);
+      if (savedCheck) {
+        checkPanelEl.classList.add('visible');
+        checkPanelBody.innerHTML = savedCheck.html;
+        checkSummaryLabel.textContent = savedCheck.summary;
+      }
+      const savedBorder = recordBorderResults.get(recordId);
+      if (savedBorder) {
+        borderPanelEl.classList.add('visible');
+        borderPanelBody.innerHTML = savedBorder.html;
+        borderSummaryLabel.textContent = savedBorder.summary;
+      }
+      startPolling(currentJobIds);
+      return;
+    }
+
+    const savedCheck = recordCheckResults.get(recordId);
+    if (savedCheck) {
+      checkPanelEl.classList.add('visible');
+      checkPanelBody.innerHTML = savedCheck.html;
+      checkSummaryLabel.textContent = savedCheck.summary;
+    }
+    const savedBorder2 = recordBorderResults.get(recordId);
+    if (savedBorder2) {
+      borderPanelEl.classList.add('visible');
+      borderPanelBody.innerHTML = savedBorder2.html;
+      borderSummaryLabel.textContent = savedBorder2.summary;
+    }
+
+    if (currentTaskName && currentVendor) {
+      await doScan();
+    } else {
+      btnRun.disabled = !(currentTaskName && currentVendor);
+      btnTranslate.disabled = !(currentTaskName && currentVendor);
+      btnCheck.disabled = !(currentTaskName && currentVendor);
+      btnBorder.disabled = !(currentTaskName && currentVendor);
+      btnAddChild.disabled = false;
+    }
+  } catch (err) {
+    setStatus('读取失败：' + (err.message || err), 'err');
+  }
+}
+
+async function doScan() {
+  if (!currentTaskName || !currentVendor || !currentRecordId) return;
+  btnRun.disabled = true;
+  setStatus('<span class="spin"></span>正在扫描本地文件...', 'info');
+  try {
+    const url  = `/api/task/${encodeURIComponent(currentTaskName)}/${encodeURIComponent(currentVendor)}/0`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || data.message || '扫描失败');
+
+    try {
+      await writeScanFields(currentTable, currentRecordId, data);
+      setStatus(`✓ 已填写路径、尾巴视频集数、本地文件扫描\n路径：${data.path}\nmp4 数量：${data.mp4_count}`, 'ok');
+    } catch (writeErr) {
+      setStatus('✗ 写入失败：' + toErrorText(writeErr) + '  路径：' + data.path, 'err');
+    }
+  } catch (e) {
+    setStatus('✗ ' + toErrorText(e), 'err');
+  } finally {
+    btnRun.disabled = false;
+    btnTranslate.disabled = !(currentTaskName && currentVendor);
+    btnCheck.disabled = !(currentTaskName && currentVendor);
+    btnBorder.disabled = !(currentTaskName && currentVendor);
+    btnAddChild.disabled = false;
+  }
+}
+
+async function doAddChildRecords() {
+  if (!currentRecordId || !currentTable) return;
+  const parentFieldName = document.getElementById('childParentField').value.trim() || '父记录';
+  const nameFieldName   = document.getElementById('childNameField').value.trim()   || '名称';
+  const endNum = parseInt(document.getElementById('childEndNum').value);
+  if (!endNum || endNum < 1) {
+    childStatusEl.className = 'status err';
+    childStatusEl.textContent = '请输入有效的延续数字';
+    return;
+  }
+  btnAddChild.disabled = true;
+  childStatusEl.className = 'status info';
+  childStatusEl.innerHTML = `<span class="spin"></span>正在读取当前记录...`;
+  try {
+    const fieldMetas = await currentTable.getFieldMetaList();
+    const parentField = fieldMetas.find(f => f.name === parentFieldName);
+    if (!parentField) throw new Error(`未找到字段"${parentFieldName}"，请在⚙创建选项中确认字段名`);
+    const nameField = fieldMetas.find(f => f.name === nameFieldName);
+    if (!nameField) throw new Error(`未找到字段"${nameFieldName}"，请在⚙创建选项中确认字段名`);
+
+    // 读取当前选中记录的"父记录"字段值（作为模板）
+    const templateValue = await currentTable.getCellValue(parentField.id, currentRecordId);
+    if (!templateValue || (Array.isArray(templateValue) && templateValue.length === 0)) {
+      throw new Error(`当前记录的"${parentFieldName}"字段为空，请选中已有的子记录再操作`);
+    }
+
+    // 读取当前记录的名称，提取前缀和尾部数字
+    const nameVal  = await currentTable.getCellValue(nameField.id, currentRecordId);
+    const nameText = Array.isArray(nameVal)
+      ? nameVal.map(v => (typeof v === 'object' ? v.text || '' : String(v))).join('')
+      : String(nameVal || '');
+    const match = nameText.match(/^([\s\S]*?)(\d+)$/);
+    if (!match) throw new Error(`当前记录名称"${nameText}"末尾不含数字，无法自动延续编号`);
+    const prefix   = match[1];
+    const startNum = parseInt(match[2]);
+    if (endNum <= startNum) throw new Error(`延续数字(${endNum})必须大于当前编号(${startNum})`);
+
+    const total = endNum - startNum;
+    childStatusEl.innerHTML = `<span class="spin"></span>正在创建 ${prefix}${startNum+1} → ${prefix}${endNum}，共 ${total} 条...`;
+    let created = 0;
+    for (let i = startNum + 1; i <= endNum; i++) {
+      await currentTable.addRecord({
+        fields: {
+          [parentField.id]: templateValue,
+          [nameField.id]:   buildTextSegments(prefix + i),
+        }
+      });
+      created++;
+    }
+    childStatusEl.className = 'status ok';
+    childStatusEl.textContent = `✓ 已创建 ${created} 条：${prefix}${startNum+1} → ${prefix}${endNum}`;
+  } catch (e) {
+    childStatusEl.className = 'status err';
+    childStatusEl.textContent = '✗ ' + toErrorText(e);
+  } finally {
+    btnAddChild.disabled = false;
+  }
+}
+async function doVideoCheck() {
+  if (!currentTaskName || !currentVendor || !currentRecordId) return;
+  btnCheck.disabled = true;
+  checkPanelEl.classList.add('visible');
+  checkPanelBody.innerHTML = '<div style="font-size:12px;color:#6b7280;padding:4px 0"><span class="spin"></span> 正在检查...</div>';
+  checkSummaryLabel.textContent = '';
+  try {
+    const url = `/api/video/check/${encodeURIComponent(currentTaskName)}/${encodeURIComponent(currentVendor)}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '检查失败');
+
+    const total = data.total || 0;
+    const errCount = (data.problems || []).length;
+    checkSummaryLabel.textContent = errCount === 0
+      ? `✓ ${total} 个全部通过`
+      : `⚠ ${errCount} 个问题 / ${total} 个`;
+
+    checkPanelBody.innerHTML = '';
+    if (!data.video_data || data.video_data.length === 0) {
+      checkPanelBody.innerHTML = '<div style="font-size:12px;color:#9ca3af;padding:4px">未找到视频文件</div>';
+      return;
+    }
+    for (const v of data.video_data) {
+      const isOk = !v.problems || v.problems.length === 0;
+      const row = document.createElement('div');
+      row.className = 'check-row';
+      row.innerHTML = `
+        <span class="ck-name">${v.name}</span>
+        <span class="ck-status ${isOk ? 'ok' : 'err'}">${v.status}</span>
+        ${v.problems && v.problems.length ? `<span class="ck-problems">${v.problems.join('；')}</span>` : ''}
+      `;
+      checkPanelBody.appendChild(row);
+    }
+  } catch (e) {
+    checkPanelBody.innerHTML = `<div style="font-size:12px;color:#b91c1c;padding:4px">✗ ${toErrorText(e)}</div>`;
+    checkSummaryLabel.textContent = '检查失败';
+  } finally {
+    btnCheck.disabled = false;
+  }
+}
+async function doBorderCheck() {
+  if (!currentTaskName || !currentVendor || !currentRecordId) return;
+  btnBorder.disabled = true;
+  borderPanelEl.classList.add('visible');
+  borderPanelBody.innerHTML = '<div style="font-size:12px;color:#6b7280;padding:4px 0"><span class="spin"></span> 正在检测黑边...</div>';
+  borderSummaryLabel.textContent = '';
+  try {
+    const minPx = parseInt(document.getElementById('bdMinPx').value) || 2;
+    const threshold = parseInt(document.getElementById('bdThreshold').value) || 16;
+    const params = new URLSearchParams({ min_px: minPx, threshold });
+    const url = `/api/video/border/${encodeURIComponent(currentTaskName)}/${encodeURIComponent(currentVendor)}?${params}`;
+    const resp = await fetch(url);
+    const data = await resp.json();
+    if (!resp.ok || !data.ok) throw new Error(data.detail || '检测失败');
+
+    const total = data.total || 0;
+    const failCount = data.fail_count || 0;
+    borderSummaryLabel.textContent = failCount === 0
+      ? `✓ ${total} 个全部无黑边`
+      : `⚠ ${failCount} 个有黑边 / ${total} 个`;
+
+    borderPanelBody.innerHTML = '';
+    if (!data.results || data.results.length === 0) {
+      borderPanelBody.innerHTML = '<div style="font-size:12px;color:#9ca3af;padding:4px">未找到视频文件</div>';
+    } else {
+      const EDGE = { top: '上', bottom: '下', left: '左', right: '右' };
+      function fmtTC(s) {
+        const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+        return h > 0
+          ? h + ':' + String(m).padStart(2,'0') + ':' + String(sec).padStart(2,'0')
+          : m + ':' + String(sec).padStart(2,'0');
+      }
+      for (const v of data.results) {
+        const row = document.createElement('div');
+        row.className = 'check-row';
+        if (v.error) {
+          row.innerHTML = `<span class="ck-name">${v.name}</span><span class="ck-status err">✗ 错误</span><span class="ck-problems">${v.error}</span>`;
+          borderPanelBody.appendChild(row);
+        } else {
+          const segs = v.segments || [];
+          row.innerHTML = `
+            <span class="ck-name">${v.name}</span>
+            <span class="ck-status ${v.ok ? 'ok' : 'err'}">${v.ok ? '✓ 无黑边' : '✗ ' + segs.length + '段黑边'}</span>
+          `;
+          borderPanelBody.appendChild(row);
+          for (const seg of segs) {
+            const dur = seg.duration >= 60
+              ? Math.floor(seg.duration/60) + 'm' + Math.round(seg.duration%60) + 's'
+              : seg.duration.toFixed(1) + 's';
+            const segDiv = document.createElement('div');
+            segDiv.style.cssText = 'display:flex;gap:8px;align-items:flex-start;padding:4px 0 4px 12px;border-left:3px solid #4f46e5;margin:2px 0 2px 8px';
+            segDiv.innerHTML = `
+              <a href="#" onclick="event.preventDefault();const w=window.open('','_blank');w.document.write('<body style=margin:0;background:#000><img src='+this.querySelector('img').src+' style=max-width:100%;max-height:100vh;display:block;margin:auto></body>')" style="flex-shrink:0;cursor:zoom-in;display:block">
+                <img src="data:image/jpeg;base64,${seg.screenshot}" style="width:80px;height:45px;object-fit:cover;border-radius:3px">
+              </a>
+              <div style="font-size:11px;color:#374151;line-height:1.6">
+                <div style="font-weight:600;color:#4f46e5">${EDGE[seg.edge]}边 ${seg.max_px}px</div>
+                <div style="color:#6b7280">${fmtTC(seg.start_time)} — ${fmtTC(seg.end_time)}</div>
+                <div>持续 ${dur}</div>
+              </div>
+            `;
+            borderPanelBody.appendChild(segDiv);
+          }
+        }
+      }
+    }
+    const _bdData = { html: borderPanelBody.innerHTML, summary: borderSummaryLabel.textContent };
+    recordBorderResults.set(currentRecordId, _bdData);
+    saveBorderLS(currentRecordId, _bdData);
+  } catch (e) {
+    borderPanelBody.innerHTML = `<div style="font-size:12px;color:#b91c1c;padding:4px">✗ ${toErrorText(e)}</div>`;
+    borderSummaryLabel.textContent = '检测失败';
+  } finally {
+    btnBorder.disabled = false;
+  }
+}
+bitable.base.onSelectionChange(() => readSelection());
+btnRefresh.addEventListener('click', () => readSelection());
+btnRun.addEventListener('click', () => doScan());
+btnTranslate.addEventListener('click', () => doTranslate());
+btnCheck.addEventListener('click', () => doVideoCheck());
+btnBorder.addEventListener('click', () => doBorderCheck());
+btnAddChild.addEventListener('click', () => doAddChildRecords());
+document.getElementById('childSettingsToggle').addEventListener('click', () => {
+  const s = document.getElementById('childRecordSettings');
+  const toggle = document.getElementById('childSettingsToggle');
+  const show = s.style.display === 'none';
+  s.style.display = show ? 'block' : 'none';
+  toggle.textContent = show ? '⚙ 收起选项' : '⚙ 创建选项';
+});
+document.getElementById('bdSettingsToggle').addEventListener('click', () => {
+  const s = document.getElementById('borderSettings');
+  const toggle = document.getElementById('bdSettingsToggle');
+  const show = s.style.display === 'none';
+  s.style.display = show ? 'block' : 'none';
+  toggle.textContent = show ? '⚙ 收起参数' : '⚙ 自定义参数';
+});
+
+readSelection();
+</script>
+</body>
+</html>

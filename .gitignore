@@ -1,0 +1,48 @@
+# Python 虚拟环境
+.venv/
+.venv-1/
+venv/
+env/
+
+# 构建产物
+build/
+dist/
+*.spec.bak
+*.exe
+
+# 大模型文件（GitHub 单文件限制 100MB）
+*.pth
+*.onnx
+*.bin
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 运行时数据
+msg_cache/
+downloads/
+emojis/
+dataset_watermark/
+subtitles/
+缓存/
+
+# 备份文件夹
+备份/
+项目备份/
+飞书聊天记录_备份/
+
+# 日志
+*.log
+_service_log.txt
+_push_log.txt
+
+# 临时测试/调试文件
+_test_*.py
+_test_*.html
+_check_*.js
+_repos.json
+
+# 含个人账号信息的本机脚本（不入公开仓库）
+连接Mac共享.bat

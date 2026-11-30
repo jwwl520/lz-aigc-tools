@@ -1,0 +1,15 @@
+# 字幕生成服务依赖
+# 前提：已有 torch（cu121/cu124 均可），直接安装本文件即可：
+#   pip install -r requirements_subtitle.txt
+#
+# 如需安装/更新 torch（cu124 对应 RTX 4060）:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+#   （torchaudio 本服务不需要，跳过）
+
+fastapi>=0.110.0
+uvicorn>=0.29.0
+faster-whisper>=1.0.0
+transformers>=4.40.0
+sentencepiece>=0.2.0        # NLLB-200 分词器必需
+accelerate>=0.28.0          # device_map 支持
+bitsandbytes>=0.43.0        # Qwen 4bit 量化（可选，仅 CUDA）
