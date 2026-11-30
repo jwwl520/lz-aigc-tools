@@ -98,7 +98,7 @@ echo [6/6] 安装完成，准备启动...
 echo.
 echo 你可以双击 启动.bat 启动服务
 echo 或执行：python -m uvicorn main:app --host 0.0.0.0 --port 8765 --reload
-echo 局域网访问时请使用主机IP，例如：http://192.168.1.10:8765/plugin
+echo 局域网访问时请使用主机IP，例如：http://192.168.1.10:8765/monitor
 echo.
 pause
 endlocal

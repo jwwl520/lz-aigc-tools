@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>管理后台 — LZ AIGC Tools</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif; font-size: 13px;
+           color: #1f2328; background: #f9f7f3; padding: 18px 22px; }
+    h1 { font-size: 17px; font-weight: 700; color: #0f766e; }
+    .toolbar { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; padding-bottom: 12px;
+               border-bottom: 1px solid #e2ddd4; flex-wrap: wrap; }
+    .toolbar .spacer { flex: 1; }
+    .btn { font-size: 12px; padding: 6px 14px; border: none; border-radius: 7px; cursor: pointer;
+           font-weight: 600; background: #0f766e; color: #fff; }
+    .btn:hover { opacity: .88; }
+    .btn.ghost { background: #fff; color: #374151; border: 1px solid #d1d5db; }
+    .btn.danger { background: #dc2626; }
+    .btn.small { padding: 3px 10px; font-size: 11px; border-radius: 5px; }
+    .tabs { display: flex; gap: 6px; margin-bottom: 16px; }
+    .tab { padding: 7px 18px; border-radius: 9px; border: 1px solid #e2ddd4; background: #fff;
+           font-size: 13px; font-weight: 600; color: #6b7280; cursor: pointer; }
+    .tab.active { background: #0f766e; border-color: #0f766e; color: #fff; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .filters input, .filters select { font-size: 12px; padding: 6px 9px; border: 1px solid #d1d5db;
+           border-radius: 7px; outline: none; background: #fff; }
+    .filters input:focus { border-color: #0f766e; }
+    .card { background: #fff; border: 1px solid #e2ddd4; border-radius: 10px; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #f9fafb; font-size: 11px; color: #6b7280; text-align: left; padding: 8px 12px;
+         border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+    td { font-size: 12px; padding: 7px 12px; border-bottom: 1px solid #f3f4f6; vertical-align: middle;
+         word-break: break-all; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #fafaf8; }
+    .badge { display: inline-flex; padding: 2px 9px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+    .badge.ok { background: #dcfce7; color: #166534; }
+    .badge.off { background: #fee2e2; color: #b91c1c; }
+    .badge.admin { background: #ede9fe; color: #6d28d9; }
+    .badge.user { background: #e0f2fe; color: #0369a1; }
+    .pager { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 12px; color: #6b7280; }
+    .empty { text-align: center; color: #9ca3af; padding: 36px 0; font-size: 12px; }
+    /* 密码弹窗 */
+    .modal-mask { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.45);
+                  z-index: 99; align-items: center; justify-content: center; }
+    .modal-mask.active { display: flex; }
+    .modal { background: #fff; border-radius: 14px; padding: 24px 26px; width: min(420px, 92vw);
+             box-shadow: 0 20px 60px rgba(0,0,0,.2); }
+    .modal h3 { font-size: 15px; margin-bottom: 12px; color: #0f766e; }
+    .modal p { font-size: 12px; color: #6b7280; line-height: 1.7; }
+    .pwd-box { margin: 14px 0; padding: 12px 14px; background: #f0fdf4; border: 1px dashed #86efac;
+               border-radius: 9px; font-family: Consolas, monospace; font-size: 15px; font-weight: 700;
+               color: #166534; display: flex; justify-content: space-between; align-items: center; }
+    .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <h1>🛠 管理后台</h1>
+    <span id="who" style="font-size:12px;color:#9ca3af"></span>
+    <span class="spacer"></span>
+    <a class="btn ghost" href="/monitor">📊 监控面板</a>
+    <button class="btn ghost" id="logoutBtn">退出</button>
+  </div>
+
+  <div class="tabs">
+    <div class="tab active" data-panel="users">👥 用户管理</div>
+    <div class="tab" data-panel="logs">📋 访问记录</div>
+    <div class="tab" data-panel="history">🗂 检测历史</div>
+  </div>
+
+  <!-- 用户管理 -->
+  <div class="panel active" id="panel-users">
+    <div class="filters">
+      <input id="nuName" placeholder="用户名" style="width:160px">
+      <select id="nuRole">
+        <option value="user">普通用户</option>
+        <option value="admin">管理员</option>
+      </select>
+      <button class="btn" id="nuBtn">➕ 新增用户（随机密码）</button>
+      <button class="btn ghost" id="refreshUsersBtn">刷新</button>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>创建时间</th><th>最后登录</th><th>操作</th></tr></thead>
+        <tbody id="usersTbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 访问记录 -->
+  <div class="panel" id="panel-logs">
+    <div class="filters">
+      <input id="lgUser" placeholder="用户名（模糊）" style="width:140px">
+      <input id="lgPath" placeholder="路径关键词" style="width:180px">
+      <input type="date" id="lgFrom"><span style="color:#9ca3af">至</span><input type="date" id="lgTo">
+      <button class="btn" id="lgBtn">查询</button>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>时间</th><th>用户</th><th>IP</th><th>方法</th><th>路径</th><th>状态</th><th>耗时</th></tr></thead>
+        <tbody id="logsTbody"></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button class="btn ghost small" id="lgPrev">上一页</button>
+      <span id="lgInfo">—</span>
+      <button class="btn ghost small" id="lgNext">下一页</button>
+    </div>
+  </div>
+
+  <!-- 检测历史 -->
+  <div class="panel" id="panel-history">
+    <div class="filters">
+      <input id="hsUser" placeholder="用户名" style="width:140px">
+      <select id="hsFeature">
+        <option value="">全部功能</option>
+        <option value="黑边检测">黑边检测</option>
+        <option value="短剧拆解">短剧拆解</option>
+        <option value="闪帧检测">闪帧检测</option>
+        <option value="字幕位置">字幕位置</option>
+        <option value="字幕翻译">字幕翻译</option>
+      </select>
+      <select id="hsDays">
+        <option value="7" selected>最近 7 天</option>
+        <option value="1">今天</option>
+        <option value="30">最近 30 天</option>
+      </select>
+      <button class="btn" id="hsBtn">查询</button>
+    </div>
+    <div class="card">
+      <table>
+        <thead><tr><th>时间</th><th>用户</th><th>功能</th><th>路径</th><th>总数</th><th>问题</th><th>摘要</th><th>报告</th></tr></thead>
+        <tbody id="hsTbody"></tbody>
+      </table>
+    </div>
+    <div class="pager">
+      <button class="btn ghost small" id="hsPrev">上一页</button>
+      <span id="hsInfo">—</span>
+      <button class="btn ghost small" id="hsNext">下一页</button>
+    </div>
+  </div>
+
+  <!-- 密码展示弹窗 -->
+  <div class="modal-mask" id="pwdModal">
+    <div class="modal">
+      <h3 id="pwdTitle">初始密码</h3>
+      <p id="pwdDesc">请将密码转交给用户，首次登录会强制修改。</p>
+      <div class="pwd-box"><span id="pwdValue"></span>
+        <button class="btn ghost small" id="pwdCopy">复制</button></div>
+      <div class="actions"><button class="btn" id="pwdClose">知道了</button></div>
+    </div>
+  </div>
+
+<script>
+// ── 全局 401 跳转 ──
+const _rawFetch = window.fetch.bind(window);
+window.fetch = async function (...args) {
+  const resp = await _rawFetch(...args);
+  if (resp.status === 401) location.href = '/login';
+  return resp;
+};
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = ts => {
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  const p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+};
+const fmtDate = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN') : '—';
+
+async function api(url, opt) {
+  const r = await fetch(url, opt);
+  let d = {};
+  try { d = await r.json(); } catch {}
+  if (!r.ok || d.ok === false) throw new Error(d.detail || ('请求失败 ' + r.status));
+  return d;
+}
+
+// ── Tab 切换 ──
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === t));
+  document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + t.dataset.panel));
+  if (t.dataset.panel === 'logs') loadLogs(1);
+  if (t.dataset.panel === 'history') loadHistory(1);
+}));
+
+// ── 当前用户 ──
+(async () => {
+  try {
+    const d = await api('/api/auth/me');
+    document.getElementById('who').textContent = '👤 ' + d.username + '（管理员）';
+  } catch {}
+})();
+document.getElementById('logoutBtn').onclick = async () => {
+  try { await fetch('/api/auth/logout', {method:'POST'}); } catch {}
+  location.href = '/login';
+};
+
+// ── 密码弹窗 ──
+function showPwd(title, username, password) {
+  document.getElementById('pwdTitle').textContent = title;
+  document.getElementById('pwdDesc').textContent = '用户：' + username + ' · 请转交给对方，首次登录会强制修改密码。';
+  document.getElementById('pwdValue').textContent = password;
+  document.getElementById('pwdModal').classList.add('active');
+}
+document.getElementById('pwdCopy').onclick = () => {
+  navigator.clipboard.writeText(document.getElementById('pwdValue').textContent).then(
+    () => document.getElementById('pwdCopy').textContent = '已复制',
+    () => {});
+};
+document.getElementById('pwdClose').onclick = () => {
+  document.getElementById('pwdModal').classList.remove('active');
+  document.getElementById('pwdCopy').textContent = '复制';
+};
+
+// ── 用户管理 ──
+async function loadUsers() {
+  const tb = document.getElementById('usersTbody');
+  try {
+    const d = await api('/api/admin/users');
+    if (!d.users.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">暂无用户</td></tr>'; return; }
+    tb.innerHTML = d.users.map(u => {
+      const role = u.role === 'admin' ? '<span class="badge admin">管理员</span>' : '<span class="badge user">用户</span>';
+      const st = u.status === 'active' ? '<span class="badge ok">启用</span>' : '<span class="badge off">禁用</span>';
+      const toggle = u.status === 'active'
+        ? '<button class="btn ghost small" onclick="toggleUser(' + u.id + ',\'disabled\')">禁用</button>'
+        : '<button class="btn small" onclick="toggleUser(' + u.id + ',\'active\')">启用</button>';
+      return '<tr><td>' + u.id + '</td><td>' + esc(u.username) + '</td><td>' + role + '</td><td>' + st +
+        '</td><td>' + fmtTime(u.created_at) + '</td><td>' + fmtTime(u.last_login_at) +
+        '</td><td>' + toggle + ' <button class="btn ghost small" onclick="resetPwd(' + u.id + ')">重置密码</button></td></tr>';
+    }).join('');
+  } catch (e) { tb.innerHTML = '<tr><td colspan="7" class="empty">加载失败：' + esc(e.message) + '</td></tr>'; }
+}
+document.getElementById('refreshUsersBtn').onclick = loadUsers;
+
+document.getElementById('nuBtn').onclick = async () => {
+  const username = document.getElementById('nuName').value.trim();
+  const role = document.getElementById('nuRole').value;
+  if (!username) { alert('请输入用户名'); return; }
+  try {
+    const d = await api('/api/admin/users', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username, role})
+    });
+    showPwd('新用户已创建', d.username, d.password);
+    document.getElementById('nuName').value = '';
+    loadUsers();
+  } catch (e) { alert(e.message); }
+};
+
+async function toggleUser(id, status) {
+  const verb = status === 'disabled' ? '禁用' : '启用';
+  if (!confirm('确定要' + verb + '该用户吗？')) return;
+  try {
+    await api('/api/admin/users/' + id + '/status', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({status})
+    });
+    loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+async function resetPwd(id) {
+  if (!confirm('确定要重置该用户的密码吗？（旧密码立即失效）')) return;
+  try {
+    const d = await api('/api/admin/users/' + id + '/reset-password', {method: 'POST'});
+    showPwd('密码已重置', d.username, d.password);
+    loadUsers();
+  } catch (e) { alert(e.message); }
+}
+
+// ── 访问记录 ──
+let lgPage = 1;
+async function loadLogs(page) {
+  lgPage = page;
+  const tb = document.getElementById('logsTbody');
+  tb.innerHTML = '<tr><td colspan="7" class="empty">加载中…</td></tr>';
+  const params = new URLSearchParams({
+    username: document.getElementById('lgUser').value.trim(),
+    path: document.getElementById('lgPath').value.trim(),
+    date_from: document.getElementById('lgFrom').value,
+    date_to: document.getElementById('lgTo').value,
+    page: page, page_size: 50,
+  });
+  try {
+    const d = await api('/api/admin/logs?' + params);
+    if (!d.rows.length) { tb.innerHTML = '<tr><td colspan="7" class="empty">暂无记录</td></tr>'; }
+    else tb.innerHTML = d.rows.map(r =>
+      '<tr><td style="white-space:nowrap">' + fmtTime(r.created_at) + '</td><td>' + esc(r.username || '—') +
+      '</td><td>' + esc(r.ip) + '</td><td>' + esc(r.method) + '</td><td>' + esc(r.path) +
+      '</td><td>' + r.status + '</td><td>' + r.cost_ms + 'ms</td></tr>').join('');
+    const pages = Math.max(1, Math.ceil(d.total / d.page_size));
+    document.getElementById('lgInfo').textContent = '共 ' + d.total + ' 条 · 第 ' + page + '/' + pages + ' 页';
+    document.getElementById('lgPrev').disabled = page <= 1;
+    document.getElementById('lgNext').disabled = page >= pages;
+  } catch (e) { tb.innerHTML = '<tr><td colspan="7" class="empty">加载失败：' + esc(e.message) + '</td></tr>'; }
+}
+document.getElementById('lgBtn').onclick = () => loadLogs(1);
+document.getElementById('lgPrev').onclick = () => loadLogs(lgPage - 1);
+document.getElementById('lgNext').onclick = () => loadLogs(lgPage + 1);
+
+// ── 检测历史 ──
+let hsPage = 1;
+async function loadHistory(page) {
+  hsPage = page;
+  const tb = document.getElementById('hsTbody');
+  tb.innerHTML = '<tr><td colspan="8" class="empty">加载中…</td></tr>';
+  const params = new URLSearchParams({
+    username: document.getElementById('hsUser').value.trim(),
+    feature: document.getElementById('hsFeature').value,
+    days: document.getElementById('hsDays').value,
+    page: page, page_size: 50,
+  });
+  try {
+    const d = await api('/api/admin/history?' + params);
+    if (!d.rows.length) { tb.innerHTML = '<tr><td colspan="8" class="empty">暂无记录（检测完成后自动记录，保留 7 天）</td></tr>'; }
+    else tb.innerHTML = d.rows.map(r =>
+      '<tr><td style="white-space:nowrap">' + fmtTime(r.finished_at) + '</td><td>' + esc(r.username || '—') +
+      '</td><td>' + esc(r.feature) + '</td><td>' + esc(r.path) + '</td><td>' + (r.total ?? '') +
+      '</td><td>' + (r.problems ?? '') + '</td><td>' + esc(r.summary || '') +
+      '</td><td>' + (r.report_url ? '<a href="' + esc(r.report_url) + '" target="_blank" style="color:#0f766e">查看</a>' : '—') +
+      '</td></tr>').join('');
+    const pages = Math.max(1, Math.ceil(d.total / d.page_size));
+    document.getElementById('hsInfo').textContent = '共 ' + d.total + ' 条 · 第 ' + page + '/' + pages + ' 页';
+    document.getElementById('hsPrev').disabled = page <= 1;
+    document.getElementById('hsNext').disabled = page >= pages;
+  } catch (e) { tb.innerHTML = '<tr><td colspan="8" class="empty">加载失败：' + esc(e.message) + '</td></tr>'; }
+}
+document.getElementById('hsBtn').onclick = () => loadHistory(1);
+document.getElementById('hsPrev').onclick = () => loadHistory(hsPage - 1);
+document.getElementById('hsNext').onclick = () => loadHistory(hsPage + 1);
+
+loadUsers();
+</script>
+</body>
+</html>

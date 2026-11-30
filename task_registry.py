@@ -50,7 +50,7 @@ def collect_active(  # noqa: C901
 
     # ── 黑边检测 ──
     for bid, b in border_store.items():
-        if bid == "__manual__":
+        if bid.startswith("__manual__"):
             proj = _project_name(b.get("path", ""))
         else:
             proj = b.get("task_name", "")

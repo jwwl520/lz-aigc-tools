@@ -103,8 +103,6 @@ a = Analysis(
         # 静态资源（随 exe 一起解包到 _MEIPASS）
         ('favicon.ico',       '.'),
         ('monitor.html',      '.'),
-        ('plugin.html',       '.'),
-        ('background.html',   '.'),
         # 采集工具源文件（运行时 importlib 动态加载）
         ('水印样本采集工具.py', '.'),
         # 模型文件（如果存在）

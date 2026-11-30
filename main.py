@@ -1,4 +1,4 @@
-"""飞书多维表格边栏插件本地服务"""
+"""LZ AIGC Tools — AI 短剧最终审核检查工具（本地服务）"""
 from __future__ import annotations
 
 import os
@@ -22,7 +22,9 @@ import flash_checker
 import subtitle_position_checker
 import task_registry
 import cleanup_service
-from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form
+from auth_system import auth_db, auth_routes, admin_routes
+from auth_system.middleware import AuthMiddleware, AccessLogMiddleware
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from pathlib import Path
@@ -32,6 +34,16 @@ import uuid as _uuid
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # ── 账号系统初始化 ──
+    auth_db.init_db()
+    _init_pwd = auth_db.ensure_admin()
+    if _init_pwd:
+        print("=" * 60)
+        print("[账号系统] 首次启动，已创建默认管理员")
+        print("  用户名: admin")
+        print(f"  初始密码: {_init_pwd}")
+        print("  请登录后立即修改密码（仅显示这一次）")
+        print("=" * 60)
     asyncio.create_task(subtitle_worker.worker())
     # 启动定时清理服务：上传文件 24h、报告 3h、暂存残留 12h 自动删除
     cleanup_service.start_daemon(
@@ -39,10 +51,30 @@ async def lifespan(app: FastAPI):
         report_registry=_report_registry,
         stage_pool=_stage_pool,
     )
+
+    # 账号系统数据清理：访问日志 30 天、任务历史 7 天（每小时检查一次）
+    async def _auth_cleanup_loop():
+        while True:
+            try:
+                auth_db.cleanup_old_access_logs()
+                auth_db.cleanup_old_task_history()
+            except Exception:
+                pass
+            await asyncio.sleep(3600)
+    asyncio.create_task(_auth_cleanup_loop())
+
+    # 检测历史收割：每 20 秒把完成的任务写入历史库
+    asyncio.create_task(_history_harvester_loop())
     yield
 
 
 app = FastAPI(title="本地任务触发器", docs_url="/docs", lifespan=lifespan)
+
+app.include_router(auth_routes.router)
+app.include_router(admin_routes.router)
+
+# 鉴权中间件（内层：先注册的先被后注册的包裹）
+app.add_middleware(AuthMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -50,6 +82,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# 访问日志中间件（最外层：记录包含鉴权拒绝在内的所有请求）
+app.add_middleware(AccessLogMiddleware)
 
 
 @app.exception_handler(OSError)
@@ -86,33 +121,20 @@ async def index():
     return {"ok": True, "message": "本地任务触发器已启动，端口 8765"}
 
 
-@app.get("/plugin", response_class=HTMLResponse)
-async def plugin_page():
-    """
-    飞书多维表格边栏插件入口。
-    在多维表格中添加插件，URL 填写 http://127.0.0.1:8765/plugin
-    选中任意行后，点击「触发任务」即可调用 /api/task/run。
-    """
-    return Path(__file__).parent.joinpath("plugin.html").read_text(encoding="utf-8")
-
-
 @app.get("/monitor", response_class=HTMLResponse)
 async def monitor_page():
     """实时字幕任务监控面板（在浏览器中独立打开）"""
     return Path(__file__).parent.joinpath("monitor.html").read_text(encoding="utf-8")
 
 
-@app.get("/background", response_class=HTMLResponse)
-async def background_page():
-    """字幕后台服务页（保持标签页打开以持续追踪任务状态）"""
-    return Path(__file__).parent.joinpath("background.html").read_text(encoding="utf-8")
-
-
 @app.get("/api/subtitle/jobs")
-async def subtitle_jobs_all():
-    """返回全部字幕任务的状态快照（供监控页轮询）"""
+async def subtitle_jobs_all(request: Request):
+    """返回当前用户可见的字幕任务状态快照（管理员可见全部）"""
+    user = _current_user(request)
     jobs = []
     for jid, j in subtitle_worker.sub_jobs.items():
+        if not _can_view(user, j):
+            continue
         jobs.append({
             "job_id":        jid,
             "status":        j["status"],
@@ -130,8 +152,6 @@ async def subtitle_jobs_all():
     return {"ok": True, "total": len(jobs), "jobs": jobs}
 
 
-# 审片目录根路径
-AUDIT_BASE = Path(r"D:\临时\审片")
 CLIENT_SHARE_ROOT = os.environ.get("LZ_AIGC_SHARE_ROOT", r"\\Jwwl")
 CACHE_ROOT = Path(os.environ.get("LZ_AIGC_CACHE_ROOT", r"D:\缓存\检测"))
 CACHE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -144,10 +164,66 @@ CLIENT_STRIP_PREFIXES = tuple(
     if p.strip().strip("\\/")
 )
 
-# 插件触发的检查结果缓存（按 "task/vendor" 为 key）
-_check_store: dict[str, dict] = {}
+# 黑边检测结果缓存
 _border_store: dict[str, dict] = {}
 _report_registry: dict[str, str] = {}  # report_id -> html_file_path
+_report_owners: dict[str, dict] = {}   # report_id -> {owner_id, owner_name}
+_combined_owners: dict[str, dict] = {} # 合并报告 report_id -> {owner_id, owner_name}
+
+
+# ─── 账号归属辅助 ─────────────────────────────────────────────────────────────
+def _current_user(request) -> dict | None:
+    """取中间件挂到 request.state 的当前用户。"""
+    return getattr(request.state, "user", None)
+
+
+def _is_admin(user: dict | None) -> bool:
+    return bool(user) and user.get("role") == "admin"
+
+
+def _owner_fields(user: dict | None) -> dict:
+    if not user:
+        return {}
+    return {"owner_id": user.get("id"), "owner_name": user.get("username", "")}
+
+
+def _can_view(user: dict | None, entry: dict | None) -> bool:
+    """管理员可见全部；普通用户仅见自己创建的任务；无主数据仅管理员可见。"""
+    if not entry:
+        return False
+    if _is_admin(user):
+        return True
+    uid = entry.get("owner_id")
+    return uid is not None and uid == (user or {}).get("id")
+
+
+def _filter_store(user: dict | None, store: dict) -> dict:
+    """按归属过滤 store（管理员原样返回）。"""
+    if _is_admin(user):
+        return store
+    uid = (user or {}).get("id")
+    return {k: v for k, v in store.items() if v.get("owner_id") == uid}
+
+
+def _record_task_history(entry: dict, feature: str, path: str,
+                         *, total: int = 0, problems: int = 0,
+                         summary: str = "", report_url: str = "") -> None:
+    """任务完成时写入检测历史（失败不影响业务）。"""
+    try:
+        auth_db.add_task_history(
+            user_id=entry.get("owner_id"),
+            username=entry.get("owner_name"),
+            feature=feature,
+            path=str(path or ""),
+            total=int(total or 0),
+            problems=int(problems or 0),
+            summary=str(summary or "")[:500],
+            report_url=str(report_url or ""),
+            started_at=time.time(),
+            finished_at=time.time(),
+        )
+    except Exception:
+        pass
 
 
 def _resolve_client_path(path: str | Path) -> Path:
@@ -305,18 +381,7 @@ def _cleanup_tasks():
     """定期清理过期任务，只保留最近 TASK_MAX_SIZE 条。"""
     now = time.time()
     cutoff_time = now - (TASK_TTL_HOURS * 3600)
-    
-    # 清理 _check_store
-    to_delete = [k for k, v in _check_store.items() 
-                 if v.get("updated_at", 0) < cutoff_time]
-    for k in to_delete:
-        del _check_store[k]
-    
-    if len(_check_store) > TASK_MAX_SIZE:
-        sorted_keys = sorted(_check_store.keys(), key=lambda k: _check_store[k].get("updated_at", 0))
-        for k in sorted_keys[:len(_check_store) - TASK_MAX_SIZE]:
-            del _check_store[k]
-    
+
     # 清理 _border_store
     to_delete = [k for k, v in _border_store.items()
                  if v.get("updated_at", 0) < cutoff_time]
@@ -356,6 +421,8 @@ def _save_border_report(store: dict) -> str | None:
         rid = uuid.uuid4().hex
         store["report_id"] = rid
         _report_registry[rid] = str(out)
+        _report_owners[rid] = {"owner_id": store.get("owner_id"),
+                               "owner_name": store.get("owner_name", "")}
         return rid
     except Exception:
         return None
@@ -419,8 +486,9 @@ tr:last-child td{border-bottom:none}
               .replace("__ROWS__", body_rows))
 
 
-def _build_combined_part(it: dict, fallback_path: str) -> tuple[str, str, str] | None:
-    """构建合并报告的一个子报告，返回 (label, icon, html)；无法生成返回 None。"""
+def _build_combined_part(it: dict, fallback_path: str,
+                         user: dict | None = None) -> tuple[str, str, str] | None:
+    """构建合并报告的一个子报告，返回 (label, icon, html)；无法生成或无权限返回 None。"""
     import html as _h
 
     t = str(it.get("type", ""))
@@ -429,9 +497,14 @@ def _build_combined_part(it: dict, fallback_path: str) -> tuple[str, str, str] |
     data   = it.get("data")
     path   = str(it.get("path") or fallback_path or "")
 
-    # 读取已生成的独立报告
+    # 读取已生成的独立报告（校验归属）
     if t == "border":
-        store = _border_store.get(str(it.get("id") or ""))
+        bid = str(it.get("id") or "")
+        if bid == "__manual__":   # 兼容前端旧写法：本地面板黑边任务按用户区分 key
+            bid = f"__manual__{(user or {}).get('id', 0)}"
+        store = _border_store.get(bid)
+        if not _can_view(user, store):
+            return None
         rid   = store.get("report_id") if store else None
         p     = _report_registry.get(rid) if rid else None
         if p and Path(p).is_file():
@@ -441,6 +514,8 @@ def _build_combined_part(it: dict, fallback_path: str) -> tuple[str, str, str] |
     if t in ("drama", "flash", "spos"):
         store_map = {"drama": _drama_store, "flash": _flash_jobs, "spos": _spos_store}
         store = store_map[t].get(str(it.get("id") or ""))
+        if not _can_view(user, store):
+            return None
         p = store.get("report_path") if store else None
         if p and Path(p).is_file():
             return label, icon, Path(p).read_text(encoding="utf-8")
@@ -589,12 +664,13 @@ if (REPORTS.length) showTab(0);
 
 
 @app.post("/api/reports/combine")
-async def reports_combine(body: dict):
+async def reports_combine(body: dict, request: Request):
     """把多份检测报告合并为一个页面。
     body: {title?, path?, items: [{type, id?, data?, path?, label?}]}
-    - border/drama/flash/spos：传 id（border 为 job_id 或 __manual__），读取已生成的报告
+    - border/drama/flash/spos：传 id（border 为 job_id 或 __manual__{uid}），读取已生成的报告
     - cover/videocheck/subtitle：传 data（前端已有结果 JSON），现场生成表格报告
     """
+    user  = _current_user(request)
     title = str(body.get("title") or "批量检测合并报告").strip()
     path  = str(body.get("path") or "").strip()
     items = body.get("items") or []
@@ -607,7 +683,7 @@ async def reports_combine(body: dict):
         if not isinstance(it, dict):
             continue
         try:
-            built = _build_combined_part(it, path)
+            built = _build_combined_part(it, path, user)
         except Exception:
             built = None
         if built:
@@ -626,6 +702,8 @@ async def reports_combine(body: dict):
     out.write_text(html_content, encoding="utf-8")
     rid = _uuid.uuid4().hex
     _report_registry[rid] = str(out)
+    _combined_owners[rid] = {"owner_id": (user or {}).get("id"),
+                             "owner_name": (user or {}).get("username", "")}
     return {
         "ok": True,
         "report_id": rid,
@@ -636,8 +714,10 @@ async def reports_combine(body: dict):
 
 
 @app.get("/api/reports/combined/{report_id}", response_class=HTMLResponse)
-async def serve_combined_report(report_id: str):
-    """按 report_id 提供合并报告 HTML（支持下载）。"""
+async def serve_combined_report(report_id: str, request: Request):
+    """按 report_id 提供合并报告 HTML（支持下载，校验归属）。"""
+    if not _can_view(_current_user(request), _combined_owners.get(report_id)):
+        raise HTTPException(status_code=404, detail="报告不存在")
     path = _report_registry.get(report_id)
     if not path:
         raise HTTPException(status_code=404, detail="报告不存在")
@@ -648,278 +728,10 @@ async def serve_combined_report(report_id: str):
 
 
 
-def scan_task_path(task_name: str, vendor: str) -> dict[str, str | bool | int]:
-    """
-    扫描本地审片目录，定位任务文件夹路径并返回。
-    路径规则: D:\\临时\\审片\\{含vendor名的文件夹}\\{task_name}\\{任意子文件夹}
-    """
-    if not AUDIT_BASE.exists():
-        raise HTTPException(status_code=404, detail=f"审片目录不存在：{AUDIT_BASE}")
-
-    # 1. 找包含供应商名称的文件夹，安全遍历（跳过无法访问的目录）
-    vendor_folder: Path | None = None
-    try:
-        for d in AUDIT_BASE.iterdir():
-            try:
-                if d.is_dir() and vendor in d.name:
-                    vendor_folder = d
-                    break
-            except (FileNotFoundError, OSError):
-                # 跳过无法访问的目录
-                continue
-    except (FileNotFoundError, OSError) as e:
-        raise HTTPException(status_code=404, detail=f"无法访问审片目录：{e}")
-    if vendor_folder is None:
-        raise HTTPException(status_code=404, detail=f"未找到包含「{vendor}」的供应商文件夹")
-
-    # 2. 找任务名称子文件夹
-    task_folder = vendor_folder / task_name
-    try:
-        if not task_folder.is_dir():
-            raise HTTPException(status_code=404, detail=f"供应商文件夹内未找到任务文件夹：{task_name}")
-    except (FileNotFoundError, OSError):
-        raise HTTPException(status_code=404, detail=f"无法访问任务文件夹 {task_name}：路径可能包含无效字符或不可访问")
-
-    # 3. 取第一个子文件夹，安全遍历
-    try:
-        subfolders = []
-        for d in task_folder.iterdir():
-            try:
-                if d.is_dir():
-                    subfolders.append(d)
-            except (FileNotFoundError, OSError):
-                # 跳过无法访问的目录
-                continue
-        subfolders = sorted(subfolders)
-    except (FileNotFoundError, OSError) as e:
-        raise HTTPException(status_code=404, detail=f"无法访问任务文件夹：{e}")
-    if not subfolders:
-        raise HTTPException(status_code=404, detail=f"任务文件夹内无子文件夹：{task_folder}")
-
-    target_folder = subfolders[0]
-    mp4_count = sum(1 for path in target_folder.rglob("*") if path.is_file() and path.suffix.lower() == ".mp4")
-
-    return {
-        "ok": True,
-      "path": str(target_folder),
-        "vendor_folder": vendor_folder.name,
-      "mp4_count": mp4_count,
-    }
-
-
-@app.get("/api/task/{task_name}/{vendor}/{task_id}")
-async def find_task_path_api(task_name: str, vendor: str, task_id: str):
-    return scan_task_path(task_name, vendor)
-
-
-@app.get("/task/{task_name}/{vendor}/{task_id}", response_class=HTMLResponse)
-async def task_runner_page(task_name: str, vendor: str, task_id: str):
-    task_name_json = json.dumps(task_name, ensure_ascii=False)
-    vendor_json = json.dumps(vendor, ensure_ascii=False)
-    task_id_json = json.dumps(task_id, ensure_ascii=False)
-    return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>正在执行审片扫描</title>
-  <style>
-    * {{ box-sizing: border-box; }}
-    body {{
-      margin: 0;
-      font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
-      background: #f7f6f2;
-      color: #1f2328;
-      display: grid;
-      place-items: center;
-      min-height: 100vh;
-      padding: 24px;
-    }}
-    .card {{
-      width: min(560px, 100%);
-      background: #fff;
-      border: 1px solid #e7e1d6;
-      border-radius: 16px;
-      padding: 24px;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
-    }}
-    h1 {{ font-size: 20px; color: #0f766e; margin: 0 0 12px; }}
-    p {{ margin: 0 0 8px; line-height: 1.6; word-break: break-all; }}
-    .status {{
-      margin-top: 16px;
-      padding: 12px 14px;
-      border-radius: 10px;
-      line-height: 1.6;
-      white-space: pre-wrap;
-      word-break: break-all;
-    }}
-    .info {{ background: #e0f2fe; color: #075985; }}
-    .ok {{ background: #dcfce7; color: #166534; }}
-    .err {{ background: #fee2e2; color: #b91c1c; }}
-  </style>
-</head>
-<body>
-  <div class="card">
-    <h1>正在执行审片扫描</h1>
-    <p>任务名称：{task_name}</p>
-    <p>供应商：{vendor}</p>
-    <div id="status" class="status info">正在扫描本地目录并准备写回表格...</div>
-  </div>
-
-  <script type="module">
-    import {{ bitable }} from 'https://unpkg.com/@lark-base-open/js-sdk/dist/index.mjs';
-
-    const taskName = {task_name_json};
-    const vendor = {vendor_json};
-    const taskId = {task_id_json};
-    const params = new URLSearchParams(window.location.search);
-    const statusEl = document.getElementById('status');
-
-    function errText(err) {{
-      if (err instanceof Error) return err.message;
-      try {{
-        return JSON.stringify(err);
-      }} catch (_e) {{
-        return String(err);
-      }}
-    }}
-
-    function findFieldMeta(fieldMetas, fieldName) {{
-      const fieldMeta = fieldMetas.find(item => item.name === fieldName);
-      if (!fieldMeta) throw new Error(`未找到字段“${{fieldName}}”`);
-      return fieldMeta;
-    }}
-
-    function buildTextSegments(text) {{
-      return [{{ type: 'text', text: String(text ?? '') }}];
-    }}
-
-    function buildSingleSelectValue(fieldMeta, optionName) {{
-      const options = fieldMeta.property?.options || [];
-      const option = options.find(item => item.name === optionName);
-      if (!option) throw new Error(`字段“${{fieldMeta.name}}”未找到选项“${{optionName}}”`);
-      return {{ id: option.id, text: option.name }};
-    }}
-
-    async function writeScanFields(table, recordId, scanData) {{
-      const metas = await table.getFieldMetaList();
-      const pathFieldName = params.get('field') || '路径';
-      const pathMeta = findFieldMeta(metas, pathFieldName);
-      const localScanMeta = findFieldMeta(metas, '本地文件扫描');
-      const episodeMeta = findFieldMeta(metas, '尾巴视频集数');
-
-      await table.setCellValue(pathMeta.id, recordId, buildTextSegments(scanData.path));
-      await table.setCellValue(episodeMeta.id, recordId, Number(scanData.mp4_count || 0));
-      await table.setCellValue(localScanMeta.id, recordId, buildSingleSelectValue(localScanMeta, '已识别到'));
-    }}
-
-    async function writeVideoCheckField(table, recordId, checkData) {{
-      const metas = await table.getFieldMetaList();
-      const checkMeta = metas.find(m => m.name === '视频基础检查');
-      if (!checkMeta) return; // 字段不存在时跳过
-      let text;
-      if (!checkData.problems || checkData.problems.length === 0) {{
-        text = `✓ 通过（共${{checkData.total}}集）`;
-      }} else {{
-        const preview = checkData.problems.slice(0, 20);
-        text = `⚠ ${{checkData.problems.length}}个问题\n` + preview.map(p => `• ${{p}}`).join('\n');
-        if (checkData.problems.length > 20) {{
-          text += `\n...（共${{checkData.problems.length}}条）`;
-        }}
-      }}
-      await table.setCellValue(checkMeta.id, recordId, buildTextSegments(text));
-    }}
-
-    function setStatus(msg, type) {{
-      statusEl.className = `status ${{type}}`;
-      statusEl.textContent = msg;
-    }}
-
-    async function resolveContext() {{
-      const selection = await bitable.base.getSelection().catch(() => null);
-      const tableId = params.get('table_id') || selection?.tableId || '';
-      let recordId = params.get('record_id') || selection?.recordId || '';
-
-      if (!recordId && /^rec/i.test(taskId)) {{
-        recordId = taskId;
-      }}
-      if (!tableId) {{
-        throw new Error('未获取到表格上下文，请从飞书多维表格内点击链接。');
-      }}
-      if (!recordId) {{
-        throw new Error('未获取到记录ID，请在链接里传 record_id，或先选中当前行再点击。');
-      }}
-      return {{ tableId, recordId }};
-    }}
-
-    async function main() {{
-      const scanResp = await fetch(`/api/task/${{encodeURIComponent(taskName)}}/${{encodeURIComponent(vendor)}}/${{encodeURIComponent(taskId)}}`);
-      const scanData = await scanResp.json();
-      if (!scanResp.ok || !scanData.ok) {{
-        throw new Error(scanData.detail || scanData.message || '扫描失败');
-      }}
-
-      setStatus('已找到路径和 mp4 数量，正在写回表格...', 'info');
-
-      const {{ tableId, recordId }} = await resolveContext();
-      const table = await bitable.base.getTableById(tableId);
-      await writeScanFields(table, recordId, scanData);
-
-      setStatus(`正在执行视频基础检查（共 ${{scanData.mp4_count}} 个文件，ffprobe 逐集检测，请稍候...）`, 'info');
-      try {{
-        const checkResp = await fetch(`/api/video/check/${{encodeURIComponent(taskName)}}/${{encodeURIComponent(vendor)}}`);
-        const checkData = await checkResp.json();
-        if (checkResp.ok && checkData.ok) {{
-          await writeVideoCheckField(table, recordId, checkData);
-        }}
-      }} catch (_e) {{
-        // 视频基础检查失败不阻断主流程
-      }}
-
-      setStatus(`写入成功：\n路径：${{scanData.path}}\nmp4 数量：${{scanData.mp4_count}}\n窗口即将自动关闭。`, 'ok');
-      setTimeout(() => window.close(), 800);
-      setTimeout(() => history.back(), 1200);
-    }}
-
-    main().catch(err => {{
-      setStatus('执行失败：' + errText(err), 'err');
-    }});
-  </script>
-</body>
-</html>"""
-
-
-@app.get("/api/subtitle/submit/{task_name}/{vendor}")
-async def subtitle_submit(task_name: str, vendor: str, enhance: bool = True):
-    """扫描任务目录里的 mp4，只翻译没有对应 .srt 文件的视频"""
-    scan = scan_task_path(task_name, vendor)
-    target = Path(scan["path"])
-    mp4_files = sorted({str(p) for p in target.rglob("*")
-                        if p.is_file() and p.suffix.lower() == ".mp4"},
-                       key=lambda x: Path(x).name.lower())
-    if not mp4_files:
-        raise HTTPException(status_code=404, detail=f"未找到 .mp4 文件：{target}")
-
-    to_translate = [f for f in mp4_files if not Path(f).with_suffix(".srt").exists()]
-    skip_count   = len(mp4_files) - len(to_translate)
-
-    if not to_translate:
-        return {"ok": True, "file_count": len(mp4_files), "submitted": 0,
-                "job_ids": [], "skipped": skip_count, "message": "所有文件均已有字幕，无需翻译"}
-
-    job_ids = subtitle_worker.submit_jobs(to_translate, translate_model="qwen", source_lang="en", enhance_audio=enhance)
-    return {
-        "ok": True,
-        "file_count": len(mp4_files),
-        "submitted": len(job_ids),
-        "job_ids": job_ids,
-        "skipped": skip_count,
-    }
-
-
 @app.get("/api/subtitle/submit-path")
-async def subtitle_submit_by_path(path: str = Query(...), enhance: bool = True):
+async def subtitle_submit_by_path(request: Request, path: str = Query(...), enhance: bool = True):
     """直接按文件夹路径提交字幕翻译任务（供监控面板手动触发），只翻译没有 .srt 的视频"""
+    user = _current_user(request)
     source_root = _resolve_client_path(path)
     if not source_root.is_dir():
         raise HTTPException(status_code=404, detail=f"路径不存在或不是文件夹：{path}")
@@ -940,6 +752,10 @@ async def subtitle_submit_by_path(path: str = Query(...), enhance: bool = True):
                 "job_ids": [], "skipped": skip_count, "message": "所有文件均已有字幕，无需翻译"}
 
     job_ids = subtitle_worker.submit_jobs(to_translate, translate_model="qwen", source_lang="en", enhance_audio=enhance)
+    for jid in job_ids:
+        job = subtitle_worker.sub_jobs.get(jid)
+        if job is not None:
+            job.update(_owner_fields(user))
     asyncio.create_task(_finalize_subtitle_stage(job_ids, stage_root, source_root))
     return {
         "ok": True,
@@ -950,103 +766,21 @@ async def subtitle_submit_by_path(path: str = Query(...), enhance: bool = True):
     }
 
 
-@app.get("/api/video/check/{task_name}/{vendor}")
-async def video_check_api(task_name: str, vendor: str):
-    """对任务目录下的 mp4 执行命名/序列/分辨率基础检查"""
-    scan = scan_task_path(task_name, vendor)
-    target = Path(scan["path"])
-    _check_store[f"{task_name}/{vendor}"] = {
-        "ok": False, "running": True, "path": str(target),
-        "task_name": task_name, "vendor": vendor,
-        "updated_at": time.time(), "total": 0, "problems": [], "video_data": [],
-    }
-    logs: list[str] = []
-    loop = asyncio.get_event_loop()
-    result = await loop.run_in_executor(
-        None, lambda: video_checker.check_folder(str(target), log=logs.append)
-    )
-    payload = {
-        "ok": True,
-        "path": str(target),
-        "task_name": task_name,
-        "vendor": vendor,
-        "updated_at": time.time(),
-        "total": len(result["video_data"]),
-        "problems": result["problems"],
-        "video_data": [
-            {"name": v["name"], "status": v["status"], "problems": v["problems"]}
-            for v in result["video_data"]
-        ],
-    }
-    _check_store[f"{task_name}/{vendor}"] = payload
-    return payload
-
-
-@app.get("/api/video/border/{task_name}/{vendor}")
-async def black_border_api(
-    task_name: str, vendor: str,
-    min_px: int = Query(default=2, ge=1, le=50),
-    threshold: int = Query(default=16, ge=1, le=64),
-):
-    """对任务目录下的 mp4 逐集执行黑边检测，实时更新进度"""
-    scan = scan_task_path(task_name, vendor)
-    target = Path(scan["path"])
-    VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".flv", ".wmv"}
-    files = _safe_list_files(target, VIDEO_EXTS)
-    key = f"{task_name}/{vendor}"
-    _border_store[key] = {
-        "ok": False, "running": True, "path": str(target),
-        "task_name": task_name, "vendor": vendor,
-        "updated_at": time.time(), "total": len(files),
-        "done": 0, "current_file": "", "fail_count": 0, "results": [],
-        "params": {"min_px": min_px, "threshold": threshold},
-    }
-    loop = asyncio.get_event_loop()
-    results: list = []
-    for f in files:
-        fname = Path(f).name
-        _border_store[key]["current_file"] = fname
-        _border_store[key]["updated_at"] = time.time()
-        result = await loop.run_in_executor(
-            None, lambda fp=f: border_checker.check_video(fp, min_px=min_px, threshold=threshold)
-        )
-        results.append(result)
-        _border_store[key]["done"] = len(results)
-        _border_store[key]["results"] = list(results)
-        _border_store[key]["updated_at"] = time.time()
-    fail_count = sum(1 for r in results if not r["ok"] and not r.get("error"))
-    _border_store[key].update({
-        "ok": True, "running": False, "total": len(results),
-        "done": len(results), "current_file": "",
-        "fail_count": fail_count, "results": results,
-        "updated_at": time.time(),
-    })
-    rid = _save_border_report(_border_store[key])
-    if rid:
-        _border_store[key]["report_url"] = f"/api/video/border-report/{rid}"
-    return _border_store[key]
-
-
-@app.get("/api/video/check-results")
-async def video_check_results():
-    """返回所有插件触发的视频基础检查结果（供监控面板轮询）"""
-    items = sorted(_check_store.values(), key=lambda x: x["updated_at"], reverse=True)
-    return {"ok": True, "total": len(items), "items": items}
-
-
 @app.get("/api/video/border-results")
-async def black_border_results():
-    """返回所有插件触发的黑边检测结果（供监控面板轮询）"""
-    items = sorted(_border_store.values(), key=lambda x: x["updated_at"], reverse=True)
+async def black_border_results(request: Request):
+    """返回当前用户可见的黑边检测结果（管理员可见全部）"""
+    store = _filter_store(_current_user(request), _border_store)
+    items = sorted(store.values(), key=lambda x: x["updated_at"], reverse=True)
     return {"ok": True, "total": len(items), "items": items}
 
 
 @app.get("/api/video/border-results-light")
-async def black_border_results_light():
+async def black_border_results_light(request: Request):
     """轻量级接口：返回黑边检测结果摘要（不含截图，仅轮询用。手动检测任务包含 results）"""
     _cleanup_tasks()  # 每次轮询时顺便清理一下
+    store = _filter_store(_current_user(request), _border_store)
     items = []
-    for v in _border_store.values():
+    for v in store.values():
         item = {
             "task_name":     v.get("task_name"),
             "vendor":        v.get("vendor"),
@@ -1058,6 +792,7 @@ async def black_border_results_light():
             "current_file":  v.get("current_file", ""),
             "updated_at":    v.get("updated_at", 0),
             "report_url":    v.get("report_url"),
+            "owner_name":    v.get("owner_name", ""),
         }
         # 手动检测任务也返回 results（一般仅一个，数据量小）
         if v.get("task_name") == "手动检测":
@@ -1068,8 +803,10 @@ async def black_border_results_light():
 
 
 @app.get("/api/video/border-report/{report_id}", response_class=HTMLResponse)
-async def serve_border_report(report_id: str):
-    """按 report_id 提供静态黑边检测报告 HTML"""
+async def serve_border_report(report_id: str, request: Request):
+    """按 report_id 提供静态黑边检测报告 HTML（校验归属）"""
+    if not _can_view(_current_user(request), _report_owners.get(report_id)):
+        raise HTTPException(status_code=404, detail="报告不存在")
     path = _report_registry.get(report_id)
     if not path:
         raise HTTPException(status_code=404, detail="报告不存在")
@@ -1080,15 +817,16 @@ async def serve_border_report(report_id: str):
 
 
 @app.get("/api/subtitle/poll")
-async def subtitle_poll(jobs: str = Query(default="")):
-    """轮询多个字幕任务状态，jobs=id1,id2,...（直接查本进程 job 表）"""
+async def subtitle_poll(request: Request, jobs: str = Query(default="")):
+    """轮询多个字幕任务状态，jobs=id1,id2,...（校验归属）"""
+    user = _current_user(request)
     job_ids = [j.strip() for j in jobs.split(",") if j.strip()]
     if not job_ids:
         return {"statuses": []}
     statuses = []
     for jid in job_ids:
         j = subtitle_worker.sub_jobs.get(jid)
-        if j is None:
+        if j is None or not _can_view(user, j):
             statuses.append({"job_id": jid, "status": "not_found", "error": "任务不存在"})
         else:
             statuses.append({
@@ -1149,8 +887,9 @@ async def cover_check_by_path(path: str = Query(...)):
 
 
 @app.post("/api/video/border-path")
-async def black_border_by_path(body: dict):
+async def black_border_by_path(body: dict, request: Request):
     """直接按文件夹路径执行黑边检测（后台任务，逐集更新进度，供监控面板使用）"""
+    user = _current_user(request)
     path = body.get("path", "")
     min_px = int(body.get("min_px", 2))
     threshold = int(body.get("threshold", 16))
@@ -1160,12 +899,14 @@ async def black_border_by_path(body: dict):
     target = _stage_folder(source_root, "border")
     VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".flv", ".wmv"}
     files = _safe_list_files(target, VIDEO_EXTS)
-    _border_store["__manual__"] = {
+    key = f"__manual__{(user or {}).get('id', 0)}"
+    _border_store[key] = {
         "ok": False, "running": True, "path": str(target),
         "task_name": "手动检测", "vendor": "",
         "updated_at": time.time(), "total": len(files),
         "done": 0, "current_file": "", "fail_count": 0, "results": [],
         "params": {"min_px": min_px, "threshold": threshold},
+        **_owner_fields(user),
     }
     if not files:
         _cleanup_folder(target)
@@ -1177,30 +918,30 @@ async def black_border_by_path(body: dict):
         try:
             for f in files:
                 fname = Path(f).name
-                _border_store["__manual__"]["current_file"] = fname
-                _border_store["__manual__"]["updated_at"] = time.time()
+                _border_store[key]["current_file"] = fname
+                _border_store[key]["updated_at"] = time.time()
                 result = await loop.run_in_executor(
                     None, lambda fp=f: border_checker.check_video(fp, min_px=min_px, threshold=threshold)
                 )
                 results.append(result)
-                _border_store["__manual__"]["done"] = len(results)
-                _border_store["__manual__"]["results"] = list(results)
-                _border_store["__manual__"]["updated_at"] = time.time()
+                _border_store[key]["done"] = len(results)
+                _border_store[key]["results"] = list(results)
+                _border_store[key]["updated_at"] = time.time()
             fail_count = sum(1 for r in results if not r["ok"] and not r.get("error"))
-            _border_store["__manual__"].update({
+            _border_store[key].update({
                 "ok": True, "running": False, "total": len(results),
                 "done": len(results), "current_file": "",
                 "fail_count": fail_count, "results": results,
                 "updated_at": time.time(),
             })
-            rid = _save_border_report(_border_store["__manual__"])
+            rid = _save_border_report(_border_store[key])
             if rid:
                 copied = _sync_matching_files(target, source_root, name_prefixes=("黑边报告_",))
                 if copied:
                     _report_registry[rid] = str(copied[0])
-                    _border_store["__manual__"]["report_url"] = f"/api/video/border-report/{rid}"
+                    _border_store[key]["report_url"] = f"/api/video/border-report/{rid}"
         finally:
-            _border_store["__manual__"]["running"] = False
+            _border_store[key]["running"] = False
             _cleanup_folder(target)
 
     asyncio.create_task(_run())
@@ -1216,8 +957,9 @@ _drama_store: dict = {}   # job_id -> state dict
 
 
 @app.post("/api/drama/start")
-async def drama_start(body: dict):
+async def drama_start(body: dict, request: Request):
     """启动短剧拆解任务，后台扫描文件夹并生成 HTML 报告"""
+    user         = _current_user(request)
     folder       = (body.get("path") or "").strip().strip('"')
     interval_sec = float(body.get("interval_sec", 1.0))
     strip_pct    = max(5, min(40, int(body.get("strip_pct", 12)))) / 100
@@ -1241,6 +983,7 @@ async def drama_start(body: dict):
     _drama_store[job_id] = {
         "running": True, "total": len(files), "done": 0,
         "current_file": "", "report_path": None, "error": None,
+        **_owner_fields(user),
     }
 
     async def _run():
@@ -1280,18 +1023,18 @@ async def drama_start(body: dict):
 
 
 @app.get("/api/drama/status/{job_id}")
-async def drama_status(job_id: str):
+async def drama_status(job_id: str, request: Request):
     job = _drama_store.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     return job
 
 
 @app.get("/api/drama/report/{job_id}", response_class=HTMLResponse)
-async def drama_report_view(job_id: str):
-    """在浏览器中直接查看报告"""
+async def drama_report_view(job_id: str, request: Request):
+    """在浏览器中直接查看报告（校验归属）"""
     job = _drama_store.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     if not job.get("report_path"):
         raise HTTPException(status_code=404, detail="报告尚未生成，请等待任务完成")
@@ -1305,8 +1048,9 @@ _flash_jobs: dict[str, dict] = {}
 
 
 @app.post("/api/flash/start")
-async def flash_start(body: dict):
+async def flash_start(body: dict, request: Request):
     """启动闪帧检测任务（后台逐集扫描）"""
+    user             = _current_user(request)
     folder           = (body.get("path") or "").strip().strip('"')
     max_flash_frames = int(body.get("max_flash_frames", 5))
     diff_threshold   = float(body.get("diff_threshold", 30.0))
@@ -1334,6 +1078,7 @@ async def flash_start(body: dict):
         "current_file": "",
         "current_frame": 0,
         "results": [],
+        **_owner_fields(user),
         "error": None,
     }
     _flash_jobs[job_id] = store
@@ -1368,9 +1113,9 @@ async def flash_start(body: dict):
 
 
 @app.get("/api/flash/status/{job_id}")
-async def flash_status(job_id: str):
+async def flash_status(job_id: str, request: Request):
     job = _flash_jobs.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     # 运行中不返回截图，减少传输量
     if job["running"]:
@@ -1386,9 +1131,9 @@ async def flash_status(job_id: str):
 
 
 @app.get("/api/flash/report/{job_id}", response_class=HTMLResponse)
-async def flash_report_view(job_id: str):
+async def flash_report_view(job_id: str, request: Request):
     job = _flash_jobs.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     if not job.get("report_path"):
         raise HTTPException(status_code=404, detail="报告尚未生成，请等待任务完成")
@@ -1402,8 +1147,9 @@ _spos_store: dict[str, dict] = {}  # job_id → state dict
 
 
 @app.post("/api/subtitle-position/start")
-async def spos_start(body: dict):
+async def spos_start(body: dict, request: Request):
     """启动字幕位置检测任务（后台逐集扫描，输出 HTML 报告）。"""
+    user   = _current_user(request)
     folder = (body.get("path") or "").strip().strip('"')
     source_root = _resolve_client_path(folder)
     if not source_root.is_dir():
@@ -1421,6 +1167,7 @@ async def spos_start(body: dict):
     job_id = f"spos_{int(time.time() * 1000)}"
     _spos_store[job_id] = {
         "running": True, "total": len(files), "done": 0,
+        **_owner_fields(user),
         "current_file": "", "report_path": None, "results": None, "error": None,
     }
 
@@ -1455,10 +1202,10 @@ async def spos_start(body: dict):
 
 
 @app.get("/api/subtitle-position/status/{job_id}")
-async def spos_status(job_id: str):
+async def spos_status(job_id: str, request: Request):
     """查询字幕位置检测任务进度。"""
     job = _spos_store.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     ok_cnt = 0
     offset_cnt = 0
@@ -1482,10 +1229,10 @@ async def spos_status(job_id: str):
 
 
 @app.get("/api/subtitle-position/report/{job_id}", response_class=HTMLResponse)
-async def spos_report(job_id: str):
-    """查看/下载字幕位置检测报告。"""
+async def spos_report(job_id: str, request: Request):
+    """查看/下载字幕位置检测报告（校验归属）。"""
     job = _spos_store.get(job_id)
-    if not job:
+    if not _can_view(_current_user(request), job):
         raise HTTPException(status_code=404, detail="任务不存在")
     if not job.get("report_path"):
         raise HTTPException(status_code=404, detail="报告尚未生成，请等待任务完成")
@@ -1496,15 +1243,107 @@ async def spos_report(job_id: str):
 # 全局任务状态（跨用户同步）
 # =============================================================================
 
+def _harvest_history() -> None:
+    """扫描已完成的各模块任务，把未记录过的写入检测历史库（打 _hist 标记防重复）。"""
+    # 黑边
+    for jid, st in list(_border_store.items()):
+        if st.get("running") or st.get("_hist"):
+            continue
+        if st.get("owner_id") is not None:
+            fc = st.get("fail_count", 0)
+            _record_task_history(st, "黑边检测", st.get("path", ""),
+                                 total=st.get("total", 0), problems=fc,
+                                 summary=(f"{fc} 集有黑边" if fc else "全部无黑边"),
+                                 report_url=st.get("report_url", ""))
+        st["_hist"] = 1
+
+    # 短剧拆解
+    for jid, st in list(_drama_store.items()):
+        if st.get("running") or st.get("_hist"):
+            continue
+        if st.get("owner_id") is not None:
+            rp = st.get("report_path") or ""
+            _record_task_history(st, "短剧拆解",
+                                 str(Path(rp).parent) if rp else "",
+                                 total=st.get("total", 0), problems=0,
+                                 summary=(st.get("error") or "拆解完成"),
+                                 report_url=(f"/api/drama/report/{jid}" if rp else ""))
+        st["_hist"] = 1
+
+    # 闪帧检测
+    for jid, st in list(_flash_jobs.items()):
+        if st.get("running") or st.get("_hist"):
+            continue
+        if st.get("owner_id") is not None:
+            cnt = sum(len(r.get("flash_events") or []) for r in (st.get("results") or []))
+            rp = st.get("report_path") or ""
+            _record_task_history(st, "闪帧检测",
+                                 str(Path(rp).parent) if rp else "",
+                                 total=st.get("total", 0), problems=cnt,
+                                 summary=(st.get("error") or (f"{cnt} 处闪帧" if cnt else "未发现闪帧")),
+                                 report_url=(f"/api/flash/report/{jid}" if rp else ""))
+        st["_hist"] = 1
+
+    # 字幕位置
+    for jid, st in list(_spos_store.items()):
+        if st.get("running") or st.get("_hist"):
+            continue
+        if st.get("owner_id") is not None:
+            done_cnt = len(st.get("results") or [])
+            rp = st.get("report_path") or ""
+            _record_task_history(st, "字幕位置",
+                                 str(Path(rp).parent) if rp else "",
+                                 total=st.get("total", 0), problems=0,
+                                 summary=(st.get("error") or f"{done_cnt} 集完成"),
+                                 report_url=(f"/api/subtitle-position/report/{jid}" if rp else ""))
+        st["_hist"] = 1
+
+    # 字幕翻译（按任务逐条记录）
+    for jid, j in list(subtitle_worker.sub_jobs.items()):
+        if j.get("status") not in ("done", "failed") or j.get("_hist"):
+            continue
+        if j.get("owner_id") is not None:
+            ok = j.get("status") == "done"
+            _record_task_history(j, "字幕翻译", j.get("file_path", ""),
+                                 total=1, problems=(0 if ok else 1),
+                                 summary=(f"{j.get('segment_count') or 0} 条字幕" if ok
+                                          else (j.get("error") or "失败")))
+        j["_hist"] = 1
+
+
+async def _history_harvester_loop() -> None:
+    while True:
+        try:
+            _harvest_history()
+        except Exception:
+            pass
+        await asyncio.sleep(20)
+
+
+@app.get("/api/history")
+async def my_history(request: Request, days: int = 7, page: int = 1, page_size: int = 50):
+    """当前用户的检测历史（管理员可见全部，默认最近 7 天）。"""
+    user = _current_user(request)
+    uid = None if _is_admin(user) else (user or {}).get("id")
+    days = max(1, min(365, int(days)))
+    page = max(1, int(page))
+    page_size = max(10, min(200, int(page_size)))
+    rows, total = auth_db.query_task_history(
+        user_id=uid, days=days, limit=page_size, offset=(page - 1) * page_size)
+    return {"ok": True, "total": total, "page": page,
+            "page_size": page_size, "rows": rows}
+
+
 @app.get("/api/tasks/active")
-async def tasks_active():
-    """返回所有活跃任务（聚合自各模块 store），供处理进度 Tab 轮询。"""
+async def tasks_active(request: Request):
+    """返回当前用户可见的活跃任务（管理员可见全部），供处理进度 Tab 轮询。"""
+    user = _current_user(request)
     tasks = task_registry.collect_active(
-        border_store=_border_store,
-        drama_store=_drama_store,
-        flash_jobs=_flash_jobs,
-        subtitle_jobs=subtitle_worker.sub_jobs,
-        spos_store=_spos_store,
+        border_store=_filter_store(user, _border_store),
+        drama_store=_filter_store(user, _drama_store),
+        flash_jobs=_filter_store(user, _flash_jobs),
+        subtitle_jobs=_filter_store(user, subtitle_worker.sub_jobs),
+        spos_store=_filter_store(user, _spos_store),
     )
     return {
         "ok": True,
@@ -1514,12 +1353,13 @@ async def tasks_active():
 
 
 @app.post("/api/tasks/stop-all")
-async def tasks_stop_all():
-    """停止所有正在运行的异步任务。"""
+async def tasks_stop_all(request: Request):
+    """停止当前用户正在运行的异步任务（管理员停止全部）。"""
+    user = _current_user(request)
     cnt = task_registry.stop_all_submit(
-        border_store=_border_store,
-        drama_store=_drama_store,
-        flash_jobs=_flash_jobs,
+        border_store=_filter_store(user, _border_store),
+        drama_store=_filter_store(user, _drama_store),
+        flash_jobs=_filter_store(user, _flash_jobs),
     )
     return {"ok": True, "stopped": cnt}
 
@@ -1532,8 +1372,9 @@ _UPLOAD_SESSIONS: dict[str, dict] = {}  # session_id → {path, files, created_a
 
 
 @app.post("/api/upload/session")
-async def upload_create_session():
+async def upload_create_session(request: Request):
     """创建上传会话，返回 session_id 和目标目录。"""
+    user = _current_user(request)
     sid = _uuid.uuid4().hex[:8]
     session_dir = UPLOAD_ROOT / sid
     session_dir.mkdir(parents=True, exist_ok=True)
@@ -1541,19 +1382,21 @@ async def upload_create_session():
         "path": str(session_dir),
         "files": [],
         "created_at": time.time(),
+        **_owner_fields(user),
     }
     return {"ok": True, "session_id": sid, "path": str(session_dir)}
 
 
 @app.post("/api/upload/file")
 async def upload_file(
+    request: Request,
     session_id: str = Form(...),
     rel_path: str = Form(""),
     file: UploadFile = File(...),
 ):
     """上传单个文件到指定会话目录（支持相对路径子目录，保留文件夹结构）。"""
     session = _UPLOAD_SESSIONS.get(session_id)
-    if not session:
+    if not session or not _can_view(_current_user(request), session):
         raise HTTPException(status_code=404, detail="会话不存在，请先创建上传会话")
     session_dir = Path(session["path"])
 
@@ -1595,20 +1438,22 @@ async def upload_file(
 
 
 @app.get("/api/upload/list/{session_id}")
-async def upload_list(session_id: str):
-    """列出会话中已上传的文件。"""
+async def upload_list(session_id: str, request: Request):
+    """列出会话中已上传的文件（校验归属）。"""
     session = _UPLOAD_SESSIONS.get(session_id)
-    if not session:
+    if not session or not _can_view(_current_user(request), session):
         raise HTTPException(status_code=404, detail="会话不存在")
     return {"ok": True, "session_id": session_id, "path": session["path"], "files": session["files"]}
 
 
 @app.delete("/api/upload/session/{session_id}")
-async def upload_delete_session(session_id: str):
-    """删除上传会话及其所有文件。"""
-    session = _UPLOAD_SESSIONS.pop(session_id, None)
-    if session:
-        shutil.rmtree(Path(session["path"]), ignore_errors=True)
+async def upload_delete_session(session_id: str, request: Request):
+    """删除上传会话及其所有文件（校验归属）。"""
+    session = _UPLOAD_SESSIONS.get(session_id)
+    if not session or not _can_view(_current_user(request), session):
+        raise HTTPException(status_code=404, detail="会话不存在")
+    _UPLOAD_SESSIONS.pop(session_id, None)
+    shutil.rmtree(Path(session["path"]), ignore_errors=True)
     return {"ok": True}
 
 
@@ -1617,14 +1462,15 @@ async def upload_delete_session(session_id: str):
 # =============================================================================
 
 @app.post("/api/upload/run-check")
-async def upload_run_check(body: dict):
+async def upload_run_check(body: dict, request: Request):
     """对已上传的本地文件夹执行批量检测。body: {session_id, features, mode?}"""
+    user       = _current_user(request)
     session_id = body.get("session_id", "")
     features   = body.get("features", [])
     mode       = body.get("mode", "opening")
 
     session = _UPLOAD_SESSIONS.get(session_id)
-    if not session:
+    if not session or not _can_view(user, session):
         raise HTTPException(status_code=404, detail="上传会话不存在")
     local_root = Path(session["path"])
     if not local_root.is_dir():
@@ -1683,6 +1529,7 @@ async def upload_run_check(body: dict):
             _spos_store[job_id] = {
                 "running": True, "total": len(spos_files), "done": 0,
                 "current_file": "", "report_path": None, "results": None, "error": None,
+                **_owner_fields(user),
             }
             asyncio.create_task(_run_spos_local(job_id, dist_path, cleanup=False, files=spos_files))
             async_jobs["spos"] = {"ok": True, "job_id": job_id, "total": len(spos_files)}
@@ -1711,7 +1558,7 @@ async def upload_run_check(body: dict):
                 _border_store[job_id] = {"ok": False, "running": True, "path": str(dist_path),
                     "task_name": "本地上传", "vendor": "", "updated_at": time.time(),
                     "total": len(files), "done": 0, "current_file": "", "fail_count": 0, "results": [],
-                    "params": {"min_px": 2, "threshold": 16}}
+                    "params": {"min_px": 2, "threshold": 16}, **_owner_fields(user)}
                 asyncio.create_task(_run_border_local(job_id, files, dist_path))
                 async_jobs[func] = {"ok": True, "job_id": job_id, "total": len(files)}
 
@@ -1720,13 +1567,17 @@ async def upload_run_check(body: dict):
                     [f for f in files if not Path(f).with_suffix(".srt").exists()],
                     translate_model="qwen", source_lang="en", enhance_audio=True
                 )
+                for jid in job_ids:
+                    job = subtitle_worker.sub_jobs.get(jid)
+                    if job is not None:
+                        job.update(_owner_fields(user))
                 async_jobs[func] = {"ok": True, "job_ids": job_ids, "total": len(files)}
 
             elif func == "drama":
                 import drama_analyzer as _d
                 job_id = f"ul_dr_{int(time.time()*1000)}"
                 _drama_store[job_id] = {"running": True, "total": len(files), "done": 0,
-                    "current_file": "", "report_path": None, "error": None}
+                    "current_file": "", "report_path": None, "error": None, **_owner_fields(user)}
                 asyncio.create_task(_run_drama_local(job_id, files, dist_path))
                 async_jobs[func] = {"ok": True, "job_id": job_id, "total": len(files)}
 
@@ -1735,7 +1586,7 @@ async def upload_run_check(body: dict):
                 store = {
                     "running": True, "total": len(files), "done": 0,
                     "current_file": "", "current_frame": 0,
-                    "results": [], "error": None,
+                    "results": [], "error": None, **_owner_fields(user),
                 }
                 _flash_jobs[job_id] = store
                 asyncio.create_task(_run_flash_local(job_id, files, dist_path))

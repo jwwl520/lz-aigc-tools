@@ -43,9 +43,8 @@ if %errorlevel% neq 0 (
     netsh advfirewall firewall add rule name="LZ_AIGC_%BACKEND_PORT%" dir=in action=allow protocol=TCP localport=%BACKEND_PORT% profile=private >nul 2>&1
 )
 
-echo 本机访问:         http://127.0.0.1:%BACKEND_PORT%
-echo 局域网访问:       http://%LAN_IP%:%BACKEND_PORT%
-echo 边栏插件地址:     http://%LAN_IP%:%BACKEND_PORT%/plugin
+echo 本机访问:         http://127.0.0.1:%BACKEND_PORT%/monitor
+echo 局域网访问:       http://%LAN_IP%:%BACKEND_PORT%/monitor
 :: Tailscale IP
 set TAILSCALE_IP=
 for /f %%i in ('tailscale ip -4 2^>nul') do set TAILSCALE_IP=%%i
@@ -56,7 +55,7 @@ echo.
 start "LZ AIGC Tools" cmd /k "cd /d ""%~dp0"" && .venv\Scripts\activate && python -m uvicorn main:app --host %BIND_HOST% --port %BACKEND_PORT% --reload"
 
 timeout /t 2 >nul
-start "" "http://127.0.0.1:%BACKEND_PORT%/plugin"
+start "" "http://127.0.0.1:%BACKEND_PORT%/monitor"
 
 endlocal
 exit /b 0

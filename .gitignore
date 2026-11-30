@@ -36,6 +36,8 @@ subtitles/
 # 日志
 *.log
 _service_log.txt
+_service_out.txt
+_service_err.txt
 _push_log.txt
 
 # 临时测试/调试文件

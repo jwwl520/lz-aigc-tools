@@ -12,5 +12,4 @@
 - Microsoft Visual C++ 2015-2022 Runtime（建议）
 
 说明：
-- main.py 中审片目录默认是 D:\临时\审片
-- 如果新电脑目录不同，请修改 main.py 中 AUDIT_BASE 这一行
+- 检测功能使用「上传」或手动输入的路径，无固定审片目录依赖

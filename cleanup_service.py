@@ -2,13 +2,13 @@
 定时清理服务 — cleanup_service.py
 模块化后台清理线程，定期删除过期文件：
 
-  - 上传会话目录：超过 UPLOAD_TTL_HOURS 小时自动删除（从最后上传时间算起，默认 1 小时）
-  - 检测报告文件：超过 REPORT_TTL_HOURS 小时自动删除（默认 3 小时）
+  - 上传会话目录：超过 UPLOAD_TTL_HOURS 小时自动删除（从最后上传时间算起，默认 2 天）
+  - 检测报告文件：超过 REPORT_TTL_HOURS 小时自动删除（默认 7 天）
   - 暂存缓存残留：超过 STAGING_TTL_HOURS 小时自动删除（默认 12 小时）
 
 所有 TTL 均可通过环境变量覆盖，示例：
-  LZ_AIGC_UPLOAD_TTL=1     上传文件保留 1 小时
-  LZ_AIGC_REPORT_TTL=3      报告保留 3 小时
+  LZ_AIGC_UPLOAD_TTL=48    上传文件保留 2 天
+  LZ_AIGC_REPORT_TTL=168   报告保留 7 天
   LZ_AIGC_CLEAN_INTERVAL=600  扫描间隔（秒）
 
 用法（main.py lifespan）:
@@ -30,8 +30,8 @@ from pathlib import Path
 UPLOAD_ROOT   = Path(os.environ.get("LZ_AIGC_UPLOAD_ROOT", r"D:\缓存\上传"))
 CACHE_ROOT    = Path(os.environ.get("LZ_AIGC_CACHE_ROOT", r"D:\缓存\检测"))
 
-UPLOAD_TTL_HOURS  = float(os.environ.get("LZ_AIGC_UPLOAD_TTL", "1"))
-REPORT_TTL_HOURS  = float(os.environ.get("LZ_AIGC_REPORT_TTL", "3"))
+UPLOAD_TTL_HOURS  = float(os.environ.get("LZ_AIGC_UPLOAD_TTL", "48"))     # 上传视频保留 2 天
+REPORT_TTL_HOURS  = float(os.environ.get("LZ_AIGC_REPORT_TTL", "168"))    # 报告保留 7 天
 STAGING_TTL_HOURS = float(os.environ.get("LZ_AIGC_STAGING_TTL", "12"))
 CLEAN_INTERVAL_SEC = float(os.environ.get("LZ_AIGC_CLEAN_INTERVAL", "600"))
 
