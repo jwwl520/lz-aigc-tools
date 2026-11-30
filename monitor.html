@@ -283,10 +283,13 @@
     <div id="ulFileList" style="margin-bottom:12px;max-height:200px;overflow-y:auto"></div>
 
     <!-- 上传进度 -->
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
       <button id="ulUploadBtn" onclick="ulStartUpload()" disabled
               style="font-size:13px;padding:7px 20px;border:none;border-radius:6px;cursor:pointer;background:#7c3aed;color:#fff;font-weight:700">上传到服务器</button>
       <span id="ulProgressText" style="font-size:12px;color:#6b7280"></span>
+    </div>
+    <div id="ulUpBar" style="display:none;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;margin-bottom:12px">
+      <div id="ulUpBarFill" style="height:100%;width:0;background:linear-gradient(90deg,#7c3aed,#a78bfa);transition:width .2s"></div>
     </div>
 
     <hr class="divider">
@@ -1310,7 +1313,11 @@ async function ulStartUpload() {
   if (!_ulFiles.length) return;
   const btn = document.getElementById('ulUploadBtn');
   btn.disabled = true; btn.textContent = '上传中...';
-  document.getElementById('ulProgressText').textContent = '';
+  const ptext = document.getElementById('ulProgressText');
+  ptext.textContent = '';
+  const bar   = document.getElementById('ulUpBar');
+  const barIn = document.getElementById('ulUpBarFill');
+  bar.style.display = 'block'; barIn.style.width = '0%';
 
   // 创建会话
   try {
@@ -1323,31 +1330,95 @@ async function ulStartUpload() {
     alert(e.message); btn.disabled = false; btn.textContent = '上传到服务器'; return;
   }
 
-  // 逐个上传
+  // ── 并发上传（公网单流受 TCP 窗口限制，多路并发可显著提速）──
+  const CONCURRENCY = 3;
+  const totalBytes  = _ulFiles.reduce((s, f) => s + f.file.size, 0);
+  const loadedBytes = new Array(_ulFiles.length).fill(0);
   let done = 0, failed = 0;
-  for (let i = 0; i < _ulFiles.length; i++) {
+  let nextIdx = 0;
+
+  // 速度统计（滑动窗口）
+  let lastTick = performance.now(), lastLoaded = 0, speed = 0;
+  const ticker = setInterval(() => {
+    const now = performance.now();
+    const cur = loadedBytes.reduce((a, b) => a + b, 0);
+    const dt  = (now - lastTick) / 1000;
+    if (dt >= 0.45) {
+      const inst = (cur - lastLoaded) / 1024 / 1024 / dt;
+      speed = speed ? speed * 0.6 + inst * 0.4 : inst;   // 平滑
+      lastTick = now; lastLoaded = cur;
+      const pct = totalBytes ? Math.min(100, cur / totalBytes * 100) : 0;
+      barIn.style.width = pct.toFixed(1) + '%';
+      const rest = speed > 0.05 ? ' · 剩余 ' + ulFmtDur((totalBytes - cur) / 1024 / 1024 / speed) : '';
+      ptext.textContent = (cur/1024/1024).toFixed(1) + ' / ' + (totalBytes/1024/1024).toFixed(1) + ' MB'
+                        + ' · ' + speed.toFixed(2) + ' MB/s' + rest
+                        + ' · ' + done + '/' + _ulFiles.length + (failed ? '（失败' + failed + '）' : '');
+    }
+  }, 500);
+
+  const uploadOne = (i) => new Promise((resolve) => {
     const {name, file, rel} = _ulFiles[i];
     const statEl = document.getElementById('ulStat-' + (i + 1));
     if (statEl) { statEl.textContent = '上传中...'; statEl.className = 'uf-status uploading'; }
-    try {
-      const form = new FormData();
-      form.append('session_id', _ulSessionId);
-      form.append('rel_path', rel || name);
-      form.append('file', file, name);
-      const resp = await fetch('/api/upload/file', {method:'POST', body: form});
-      const data = await resp.json();
-      if (!resp.ok || !data.ok) throw new Error(data.detail || '上传失败');
-      done++;
-      if (statEl) { statEl.textContent = '✓ ' + data.size_mb + 'MB'; statEl.className = 'uf-status ok'; }
-    } catch(e) {
+
+    const form = new FormData();
+    form.append('session_id', _ulSessionId);
+    form.append('rel_path', rel || name);
+    form.append('file', file, name);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload/file');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) loadedBytes[i] = e.loaded;
+    };
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300 && data.ok) {
+        loadedBytes[i] = file.size;
+        done++;
+        if (statEl) { statEl.textContent = '✓ ' + data.size_mb + 'MB'; statEl.className = 'uf-status ok'; }
+        resolve(true);
+      } else {
+        failed++;
+        if (statEl) { statEl.textContent = '✗ ' + (data.detail || ('HTTP ' + xhr.status)); statEl.className = 'uf-status err'; }
+        resolve(false);
+      }
+    };
+    xhr.onerror = () => {
       failed++;
-      if (statEl) { statEl.textContent = '✗ ' + e.message; statEl.className = 'uf-status err'; }
+      if (statEl) { statEl.textContent = '✗ 网络中断'; statEl.className = 'uf-status err'; }
+      resolve(false);
+    };
+    xhr.ontimeout = xhr.onerror;
+    xhr.timeout = 0;   // 大文件不限时
+    xhr.send(form);
+  });
+
+  const worker = async () => {
+    while (nextIdx < _ulFiles.length) {
+      await uploadOne(nextIdx++);
     }
-    document.getElementById('ulProgressText').textContent = done + '/' + _ulFiles.length + (failed ? '（失败' + failed + '）' : '');
-  }
+  };
+  await Promise.all(Array.from({length: Math.min(CONCURRENCY, _ulFiles.length)}, worker));
+  clearInterval(ticker);
+
+  barIn.style.width = '100%';
+  const curAll = loadedBytes.reduce((a, b) => a + b, 0);
+  ptext.textContent = '完成 ' + done + '/' + _ulFiles.length + ' 个 · '
+                    + (curAll/1024/1024).toFixed(1) + ' MB'
+                    + (failed ? ' · 失败 ' + failed + ' 个' : '');
 
   btn.textContent = '上传完成';
   document.getElementById('ulDetectBtn').disabled = done === 0;
+}
+
+function ulFmtDur(sec) {
+  if (!isFinite(sec) || sec < 0) return '--';
+  if (sec < 60) return Math.ceil(sec) + 's';
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  if (m < 60) return m + 'm' + (s ? s + 's' : '');
+  return Math.floor(m / 60) + 'h' + (m % 60) + 'm';
 }
 
 async function ulStartDetect() {

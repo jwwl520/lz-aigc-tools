@@ -1388,13 +1388,17 @@ async def upload_create_session(request: Request):
 
 
 @app.post("/api/upload/file")
-async def upload_file(
+def upload_file(
     request: Request,
     session_id: str = Form(...),
     rel_path: str = Form(""),
     file: UploadFile = File(...),
 ):
-    """上传单个文件到指定会话目录（支持相对路径子目录，保留文件夹结构）。"""
+    """上传单个文件到指定会话目录（支持相对路径子目录，保留文件夹结构）。
+
+    使用同步 def：FastAPI 会把它丢到线程池执行，多文件并发上传才能真正并行；
+    若用 async def 并在此处同步写盘，会阻塞事件循环导致串行化。
+    """
     session = _UPLOAD_SESSIONS.get(session_id)
     if not session or not _can_view(_current_user(request), session):
         raise HTTPException(status_code=404, detail="会话不存在，请先创建上传会话")
@@ -1418,12 +1422,13 @@ async def upload_file(
         dest_dir = session_dir
     dest = dest_dir / file_name
 
-    chunk_size = 4 * 1024 * 1024  # 4MB 分块
+    chunk_size = 1024 * 1024  # 1MB 分块
     total = 0
     try:
-        with open(dest, "wb") as f:
+        with open(dest, "wb", buffering=chunk_size) as f:
+            src = file.file
             while True:
-                chunk = await file.read(chunk_size)
+                chunk = src.read(chunk_size)
                 if not chunk:
                     break
                 f.write(chunk)
@@ -1431,6 +1436,11 @@ async def upload_file(
     except Exception as e:
         dest.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"写入文件失败: {e}")
+    finally:
+        try:
+            file.file.close()
+        except Exception:
+            pass
 
     size_mb = round(total / 1024 / 1024, 1)
     session["files"].append({"name": safe_name, "size_mb": size_mb, "path": str(dest)})
